@@ -1,0 +1,23 @@
+name: qr_vector_graphics
+description: >-
+  Draws QR Codes from qr_gen with vector_graphics: encodes the module grid
+  straight into vector_graphics' binary format, with no SVG in between.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.8.0
+  flutter: '>=3.27.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  qr_gen: ^0.1.0
+  vector_graphics: ^1.1.0
+  vector_graphics_codec: ^1.1.0
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+  vector_graphics_compiler: ^1.1.0

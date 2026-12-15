@@ -1,0 +1,128 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:qr_gen/qr_encoder.dart';
+import 'package:vector_graphics/vector_graphics.dart';
+
+import 'encoder.dart';
+
+/// A [BytesLoader] for `VectorGraphic` that draws a QR Code.
+///
+/// The symbol is encoded once, when the loader is created; that takes about
+/// a millisecond even for the largest symbols. Two loaders for the same
+/// symbol, quiet zone and colours share one cache entry in
+/// `package:vector_graphics`.
+class QrBytesLoader extends BytesLoader {
+  QrBytesLoader(
+    QrMatrix qr, {
+    int quietZone = 4,
+    Color darkColor = const Color(0xFF000000),
+    Color? lightColor = const Color(0xFFFFFFFF),
+  }) : bytes = encodeQrVectorGraphics(
+         qr,
+         quietZone: quietZone,
+         darkColor: darkColor.toARGB32(),
+         lightColor: lightColor?.toARGB32(),
+       );
+
+  /// The encoded drawing, as [encodeQrVectorGraphics] returns it.
+  final Uint8List bytes;
+
+  late final _key = _BytesKey(bytes);
+
+  @override
+  Future<ByteData> loadBytes(BuildContext? context) =>
+      SynchronousFuture(ByteData.sublistView(bytes));
+
+  @override
+  Object cacheKey(BuildContext? context) => _key;
+}
+
+/// Compares encoded drawings by content, so that equal symbols share a
+/// cache entry.
+@immutable
+class _BytesKey {
+  _BytesKey(this.bytes) : _hash = Object.hashAll(bytes);
+  final Uint8List bytes;
+  final int _hash;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _BytesKey &&
+      other._hash == _hash &&
+      listEquals(other.bytes, bytes);
+
+  @override
+  int get hashCode => _hash;
+}
+
+/// Draws a QR Code with `package:vector_graphics`.
+///
+/// ```dart
+/// QrVectorGraphic(QrEncoder.encode('https://example.com/'), width: 200)
+/// ```
+///
+/// The symbol is square; give [width] or [height], or both. With neither, it
+/// takes the size of the drawing in modules, which is usually too small.
+///
+/// `VectorGraphic` draws it into a bitmap at the size it is shown, so the
+/// modules stay sharp at any size.
+class QrVectorGraphic extends StatefulWidget {
+  const QrVectorGraphic(
+    this.qr, {
+    super.key,
+    this.quietZone = 4,
+    this.darkColor = const Color(0xFF000000),
+    this.lightColor = const Color(0xFFFFFFFF),
+    this.width,
+    this.height,
+    this.semanticsLabel,
+  });
+
+  /// The symbol, for example from `QrEncoder.encode`.
+  final QrMatrix qr;
+
+  /// Light modules around the symbol; the standard asks for at least 4.
+  final int quietZone;
+
+  final Color darkColor;
+
+  /// The background, or null for a transparent one.
+  final Color? lightColor;
+
+  final double? width;
+  final double? height;
+  final String? semanticsLabel;
+
+  @override
+  State<QrVectorGraphic> createState() => _QrVectorGraphicState();
+}
+
+class _QrVectorGraphicState extends State<QrVectorGraphic> {
+  late QrBytesLoader _loader = _load();
+
+  QrBytesLoader _load() => QrBytesLoader(
+    widget.qr,
+    quietZone: widget.quietZone,
+    darkColor: widget.darkColor,
+    lightColor: widget.lightColor,
+  );
+
+  @override
+  void didUpdateWidget(QrVectorGraphic old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.qr, widget.qr) ||
+        old.quietZone != widget.quietZone ||
+        old.darkColor != widget.darkColor ||
+        old.lightColor != widget.lightColor) {
+      _loader = _load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => VectorGraphic(
+    loader: _loader,
+    width: widget.width,
+    height: widget.height,
+    semanticsLabel: widget.semanticsLabel,
+  );
+}
