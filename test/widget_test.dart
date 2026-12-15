@@ -48,52 +48,57 @@ void main() {
   final qr = QrEncoder.encode('https://example.com/qr_vector_graphics');
   final side = qr.size + 8;
 
-  testWidgets('every module, at 4 pixels per module', (tester) async {
-    final (rgba, width) = await _render(
+  for (final strategy in RenderingStrategy.values) {
+    testWidgets('every module, at 4 pixels per module, ${strategy.name}', (
       tester,
-      QrVectorGraphic(qr, width: side * 4.0),
-    );
-    expect(width, side * 4);
-    for (var r = 0; r < side; r++) {
-      for (var c = 0; c < side; c++) {
-        final inside = r >= 4 && c >= 4 && r < qr.size + 4 && c < qr.size + 4;
-        final dark = inside && qr.isDark(r - 4, c - 4);
-        for (final (dy, dx) in [(0, 0), (0, 3), (3, 0), (3, 3), (1, 2)]) {
-          expect(
-            _pixel(rgba, width, c * 4 + dx, r * 4 + dy),
-            dark ? 0x000000FF : 0xFFFFFFFF,
-            reason: 'module ($r, $c)',
-          );
+    ) async {
+      final (rgba, width) = await _render(
+        tester,
+        QrVectorGraphic(qr, width: side * 4.0, strategy: strategy),
+      );
+      expect(width, side * 4);
+      for (var r = 0; r < side; r++) {
+        for (var c = 0; c < side; c++) {
+          final inside = r >= 4 && c >= 4 && r < qr.size + 4 && c < qr.size + 4;
+          final dark = inside && qr.isDark(r - 4, c - 4);
+          for (final (dy, dx) in [(0, 0), (0, 3), (3, 0), (3, 3), (1, 2)]) {
+            expect(
+              _pixel(rgba, width, c * 4 + dx, r * 4 + dy),
+              dark ? 0x000000FF : 0xFFFFFFFF,
+              reason: 'module ($r, $c)',
+            );
+          }
         }
       }
-    }
-  });
+    });
 
-  testWidgets('no seams between rectangles at a fractional scale', (
-    tester,
-  ) async {
-    const scale = 3.3;
-    final (rgba, width) = await _render(
-      tester,
-      QrVectorGraphic(qr, width: side * scale),
-    );
-    // Where a dark module touches the dark module below it, the two may be
-    // in different rectangles; the edge between them must still be dark.
-    var edges = 0;
-    for (var r = 0; r + 1 < qr.size; r++) {
-      for (var c = 0; c < qr.size; c++) {
-        if (!qr.isDark(r, c) || !qr.isDark(r + 1, c)) continue;
-        final x = ((c + 4 + 0.5) * scale).floor();
-        final y = ((r + 5) * scale).floor();
-        for (final py in [y - 1, y, y + 1]) {
-          final red = _pixel(rgba, width, x, py) >> 24;
-          expect(red, lessThan(16), reason: 'edge below module ($r, $c)');
+    testWidgets(
+      'no seams between rectangles at a fractional scale, ${strategy.name}',
+      (tester) async {
+        const scale = 3.3;
+        final (rgba, width) = await _render(
+          tester,
+          QrVectorGraphic(qr, width: side * scale, strategy: strategy),
+        );
+        // Where a dark module touches the dark module below it, the two may be
+        // in different rectangles; the edge between them must still be dark.
+        var edges = 0;
+        for (var r = 0; r + 1 < qr.size; r++) {
+          for (var c = 0; c < qr.size; c++) {
+            if (!qr.isDark(r, c) || !qr.isDark(r + 1, c)) continue;
+            final x = ((c + 4 + 0.5) * scale).floor();
+            final y = ((r + 5) * scale).floor();
+            for (final py in [y - 1, y, y + 1]) {
+              final red = _pixel(rgba, width, x, py) >> 24;
+              expect(red, lessThan(16), reason: 'edge below module ($r, $c)');
+            }
+            edges++;
+          }
         }
-        edges++;
-      }
-    }
-    expect(edges, greaterThan(100));
-  });
+        expect(edges, greaterThan(100));
+      },
+    );
+  }
 
   testWidgets('a transparent background shows what is behind', (tester) async {
     final (rgba, width) = await _render(

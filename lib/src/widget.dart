@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:qr_gen/qr_encoder.dart';
-import 'package:vector_graphics/vector_graphics.dart';
+import 'package:vector_graphics/vector_graphics_compat.dart';
 
 import 'encoder.dart';
 
@@ -64,8 +64,12 @@ class _BytesKey {
 /// The symbol is square; give [width] or [height], or both. With neither, it
 /// takes the size of the drawing in modules, which is usually too small.
 ///
-/// `VectorGraphic` draws it into a bitmap at the size it is shown, so the
-/// modules stay sharp at any size.
+/// By default it is drawn as a picture each frame, like a `CustomPainter`,
+/// and keeps no bitmap. With [RenderingStrategy.raster], `VectorGraphic`
+/// instead keeps a bitmap at the size it is shown (width x height x 4 bytes
+/// in device pixels: about 2 MB at 240 logical pixels and a device pixel
+/// ratio of 3), which is cheaper to draw again but rarely worth it for a QR
+/// Code.
 class QrVectorGraphic extends StatefulWidget {
   const QrVectorGraphic(
     this.qr, {
@@ -76,6 +80,7 @@ class QrVectorGraphic extends StatefulWidget {
     this.width,
     this.height,
     this.semanticsLabel,
+    this.strategy = RenderingStrategy.picture,
   });
 
   /// The symbol, for example from `QrEncoder.encode`.
@@ -92,6 +97,9 @@ class QrVectorGraphic extends StatefulWidget {
   final double? width;
   final double? height;
   final String? semanticsLabel;
+
+  /// Whether to draw a picture each frame (the default) or keep a bitmap.
+  final RenderingStrategy strategy;
 
   @override
   State<QrVectorGraphic> createState() => _QrVectorGraphicState();
@@ -119,10 +127,11 @@ class _QrVectorGraphicState extends State<QrVectorGraphic> {
   }
 
   @override
-  Widget build(BuildContext context) => VectorGraphic(
+  Widget build(BuildContext context) => createCompatVectorGraphic(
     loader: _loader,
     width: widget.width,
     height: widget.height,
     semanticsLabel: widget.semanticsLabel,
+    strategy: widget.strategy,
   );
 }

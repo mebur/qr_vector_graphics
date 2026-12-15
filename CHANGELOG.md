@@ -4,4 +4,5 @@
   format of vector_graphics, with no SVG in between. Pure Dart, also
   available alone as `package:qr_vector_graphics/qr_vector_graphics_encoder.dart`.
 * `QrVectorGraphic`, a widget, and `QrBytesLoader`, a `BytesLoader` for
-  `VectorGraphic`.
+  `VectorGraphic`. The widget draws a picture each frame by default and
+  keeps no bitmap; `strategy: RenderingStrategy.raster` keeps one.

@@ -17,12 +17,18 @@ QrVectorGraphic(
 
 `QrVectorGraphic` takes a quiet zone (default 4 modules, the minimum the
 standard asks for), a dark colour and a light colour; with `lightColor:
-null` the background is transparent. To use your own `VectorGraphic`, pass
-it a `QrBytesLoader`:
+null` the background is transparent. It draws the symbol as a picture each
+frame and keeps no bitmap; `strategy: RenderingStrategy.raster` keeps one
+at the size shown instead (see [Memory](#memory)). To use your own
+`VectorGraphic`, pass it a `QrBytesLoader`:
 
 ```dart
 VectorGraphic(loader: QrBytesLoader(qr), width: 240)
 ```
+
+`VectorGraphic`'s own constructor always uses the raster strategy;
+`createCompatVectorGraphic` from `package:vector_graphics/vector_graphics_compat.dart`
+takes a `strategy`.
 
 The encoder alone is pure Dart and never imports Flutter, so it also runs in
 isolates, on servers and in build tools. It returns the bytes of a `.vec`
@@ -67,6 +73,40 @@ yourself, turn off its three optimizers (`enableMaskingOptimizer`,
 `enableClippingOptimizer`, `enableOverdrawOptimizer`): they need a native
 PathOps library that only the build-time tool has, and throw "PathOps
 library was not initialized" without it.
+
+## Memory
+
+Peak memory of one encode, in a compiled process, beyond one that only
+builds the QR matrix (`tool/peak_rss.dart`; median of 7 runs, which agree
+within 0.1 MB):
+
+| Symbol | Direct | Compiled from qr_gen's SVG |
+|---|---|---|
+| version 2, 25×25 | +0.1 MB | +0.8 MB |
+| version 21, 101×101 | +1.6 MB | +4.8 MB |
+| version 40, 177×177 | +6.2 MB | +17.9 MB |
+
+Much of both comes from vector_graphics_codec, which collects the output in
+a growable `List<int>`: a smaller output also needs less memory while it
+is written.
+
+While shown at 240 logical pixels with a device pixel ratio of 3, for
+every symbol size (`tool/display_memory_test.dart`, which follows
+`ui.Image` and `ui.Picture` through their `onCreate` and `onDispose`
+hooks):
+
+| Widget | Bitmaps kept | Pictures kept |
+|---|---|---|
+| `QrVectorGraphic` (picture, the default) | none | 2 |
+| `QrVectorGraphic`, `RenderingStrategy.raster` | 2,025 KB | 3 |
+| flutter_svg `SvgPicture.string` of qr_gen's SVG | none | 2 |
+| qr_gen's `QrImageView` | none | 1 |
+
+The raster bitmap is width × height × 4 bytes in device pixels, whatever
+the symbol: more than everything else together, which is why the picture
+strategy is the default. One of the pictures is the frame's own; the
+other holds the decoded drawing, whose path data `ui.Picture` does not
+report.
 
 ## Tests
 
