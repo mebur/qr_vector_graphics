@@ -49,24 +49,28 @@ faster:
 
 | Data | Symbol | qr_gen SVG | Compiled from SVG | Direct |
 |---|---|---|---|---|
-| 20 characters | version 2, 25×25 | 2.5 KB | 6.3 KB, 0.4 ms | 2.6 KB, 0.3 ms |
-| 900 characters | version 21, 101×101 | 37 KB | 96 KB, 3.7 ms | 52 KB, 1.2 ms |
-| 2,900 characters | version 40, 177×177 | 118 KB | 293 KB, 14.6 ms | 162 KB, 4.1 ms |
+| 20 characters | version 2, 25×25 | 2.5 KB | 6.2 KB, 0.5 ms | 1.9 KB, 0.1 ms |
+| 900 characters | version 21, 101×101 | 36 KB | 94 KB, 4.2 ms | 44 KB, 1.0 ms |
+| 2,900 characters | version 40, 177×177 | 115 KB | 287 KB, 15.8 ms | 141 KB, 3.4 ms |
 
 (Low error correction; times from `flutter test` on an M-series Mac, after
 warm-up.)
 
 How the drawing is built:
 
-* One unit per module. Each horizontal run of dark modules is a rectangle,
-  and a rectangle grows downwards while the next row has a run with the
-  same start and length, so solid areas such as the finder patterns take
-  few rectangles.
+* One unit per module. Each connected dark area is one outline that keeps
+  only the points where it turns; a hole in an area is an outline of its
+  own, running the other way, so either fill rule leaves it light. Modules
+  that touch only at a corner stay separate outlines. Neighbouring shapes
+  share no corners, which makes the path 11–19% smaller than covering the
+  same modules with rectangles (one per horizontal run, grown downwards
+  over identical runs), and about as fast to build.
 * Coordinates are whole numbers below 2048, which half-precision floats
   store exactly, at half the size of the single precision an SVG gets.
-* All dark modules are one path. Drawn as separate shapes, neighbouring
-  rectangles show faint light seams at fractional scales, where the
-  antialiased edges of both meet; as one path they do not.
+* All outlines are one path, and there are no edges between neighbouring
+  dark modules. Drawn as separate shapes, neighbouring modules show faint
+  light seams at fractional scales, where the antialiased edges of both
+  meet.
 
 If you compile `vector_graphics_compiler`'s `encodeSvg` into an app
 yourself, turn off its three optimizers (`enableMaskingOptimizer`,
@@ -83,8 +87,8 @@ within 0.1 MB):
 | Symbol | Direct | Compiled from qr_gen's SVG |
 |---|---|---|
 | version 2, 25×25 | +0.1 MB | +0.8 MB |
-| version 21, 101×101 | +1.6 MB | +4.8 MB |
-| version 40, 177×177 | +6.2 MB | +17.9 MB |
+| version 21, 101×101 | +1.6 MB | +4.9 MB |
+| version 40, 177×177 | +5.1 MB | +17.9 MB |
 
 Much of both comes from vector_graphics_codec, which collects the output in
 a growable `List<int>`: a smaller output also needs less memory while it
@@ -111,10 +115,12 @@ report.
 ## Tests
 
 `test/encoder_test.dart` decodes the output with vector_graphics_codec and
-checks that it covers exactly the dark modules, each once, for every
-version, error correction level and three masks, and for random grids from
-empty to full. `test/widget_test.dart` draws the widget and checks every
-module's pixels, and that there are no seams at a fractional scale.
+checks that the winding number is 1 at every dark module and 0 everywhere
+else, for every version, error correction level and three masks, for
+random grids from empty to full, and for holes and modules that touch only
+at a corner. `test/widget_test.dart` draws the widget with both rendering
+strategies and checks every module's pixels, and that there are no seams
+at a fractional scale.
 
 ```sh
 flutter test

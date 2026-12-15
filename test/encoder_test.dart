@@ -8,17 +8,18 @@ import 'package:vector_graphics_codec/vector_graphics_codec.dart';
 import 'package:vector_graphics_compiler/vector_graphics_compiler.dart'
     show encodeSvg;
 
-/// What a decoded drawing contains: its size, its paints and the
-/// rectangles of each path, checked to be axis-aligned with whole-number
-/// corners.
+/// What a decoded drawing contains: its size, its paints and the closed
+/// polygons of each path, checked to have only whole-number corners and
+/// horizontal or vertical edges.
 class _Drawing implements VectorGraphicsCodecListener {
   double? width, height;
   final paints = <int, int>{}; // id -> colour
-  final paths = <int, List<Rectangle<int>>>{};
+  final paths = <int, List<List<(int, int)>>>{};
+  final fillTypes = <int, int>{};
   final draws = <(int, int?)>[]; // (path, paint)
 
   late int _path;
-  final _points = <(double, double)>[];
+  final _points = <(int, int)>[];
 
   @override
   void onSize(double width, double height) {
@@ -48,31 +49,39 @@ class _Drawing implements VectorGraphicsCodecListener {
   void onPathStart(int id, int fillType) {
     _path = id;
     paths[id] = [];
+    fillTypes[id] = fillType;
+  }
+
+  void _add(double x, double y) {
+    if (x != x.roundToDouble() || y != y.roundToDouble()) {
+      fail('Corner ($x, $y) is not on the grid');
+    }
+    _points.add((x.toInt(), y.toInt()));
   }
 
   @override
   void onPathMoveTo(double x, double y) {
     expect(_points, isEmpty, reason: 'a subpath is closed before the next');
-    _points.add((x, y));
+    _add(x, y);
   }
 
   @override
-  void onPathLineTo(double x, double y) => _points.add((x, y));
+  void onPathLineTo(double x, double y) {
+    expect(_points, isNotEmpty, reason: 'a line starts after a move');
+    _add(x, y);
+  }
 
   @override
   void onPathClose() {
-    expect(_points, hasLength(4));
-    for (final (x, y) in _points) {
-      expect(x, x.roundToDouble());
-      expect(y, y.roundToDouble());
+    expect(_points.length, greaterThanOrEqualTo(4));
+    for (var i = 0; i < _points.length; i++) {
+      final (x0, y0) = _points[i];
+      final (x1, y1) = _points[(i + 1) % _points.length];
+      if ((x0 != x1) == (y0 != y1)) {
+        fail('Edge $i of $_points is diagonal or empty');
+      }
     }
-    final [(x0, y0), (x1, y1), (x2, y2), (x3, y3)] = _points;
-    // Clockwise from the top-left corner.
-    expect([y1, x2, y3, x3], [y0, x1, y2, x0]);
-    expect(x1 > x0 && y2 > y1, isTrue);
-    paths[_path]!.add(
-      Rectangle(x0.toInt(), y0.toInt(), (x1 - x0).toInt(), (y2 - y1).toInt()),
-    );
+    paths[_path]!.add(List.of(_points));
     _points.clear();
   }
 
@@ -100,7 +109,40 @@ _Drawing _decode(Uint8List bytes) {
   return drawing;
 }
 
-/// Checks that [bytes] draw exactly the dark modules of [qr], each once.
+/// The winding number of [polygons] at the centre of every unit square of
+/// a [side] x [side] grid: the vertical edges each centre's rightward ray
+/// crosses, downward ones counting +1 and upward ones -1.
+List<int> _winding(List<List<(int, int)>> polygons, int side) {
+  // Each vertical edge at x adds its sign to the squares left of it in its
+  // rows: mark the change at x, then sum each row from the right.
+  final change = List.filled(side * (side + 1), 0);
+  for (final polygon in polygons) {
+    for (var i = 0; i < polygon.length; i++) {
+      final (x0, y0) = polygon[i];
+      final (x1, y1) = polygon[(i + 1) % polygon.length];
+      if (x0 != x1) continue;
+      if (x0 < 0 || x0 > side || min(y0, y1) < 0 || max(y0, y1) > side) {
+        fail('Edge from ($x0, $y0) to ($x1, $y1) leaves the drawing');
+      }
+      for (var y = min(y0, y1); y < max(y0, y1); y++) {
+        change[y * (side + 1) + x0] += y1 > y0 ? 1 : -1;
+      }
+    }
+  }
+  final winding = List.filled(side * side, 0);
+  for (var y = 0; y < side; y++) {
+    var sum = change[y * (side + 1) + side];
+    for (var x = side - 1; x >= 0; x--) {
+      winding[y * side + x] = sum;
+      sum += change[y * (side + 1) + x];
+    }
+  }
+  return winding;
+}
+
+/// Checks that [bytes] draw exactly the dark modules of [qr]: winding
+/// number 1 at each dark module and 0 everywhere else, so that both fill
+/// rules give the same picture.
 void _expectDraws(
   Uint8List bytes,
   QrMatrix qr, {
@@ -118,34 +160,41 @@ void _expectDraws(
     expect(drawing.draws, hasLength(2));
     final (background, paint) = drawing.draws.first;
     expect(drawing.paints[paint], light);
-    expect(drawing.paths[background], [Rectangle(0, 0, side, side)]);
+    expect(drawing.paths[background], [
+      [(0, 0), (side, 0), (side, side), (0, side)],
+    ]);
   }
   final (modules, paint) = drawing.draws.last;
   expect(drawing.paints[paint], dark);
+  expect(drawing.fillTypes[modules], 0, reason: 'non-zero');
 
-  final covered = Uint8List(qr.size * qr.size);
-  for (final rect in drawing.paths[modules]!) {
-    for (var y = rect.top; y < rect.top + rect.height; y++) {
-      for (var x = rect.left; x < rect.left + rect.width; x++) {
-        final r = y - quietZone, c = x - quietZone;
-        expect(
-          r >= 0 && c >= 0 && r < qr.size && c < qr.size,
-          isTrue,
-          reason: '$rect reaches into the quiet zone',
+  final winding = _winding(drawing.paths[modules]!, side);
+  for (var y = 0; y < side; y++) {
+    for (var x = 0; x < side; x++) {
+      final r = y - quietZone, c = x - quietZone;
+      final isDark =
+          r >= 0 && c >= 0 && r < qr.size && c < qr.size && qr.isDark(r, c);
+      if (winding[y * side + x] != (isDark ? 1 : 0)) {
+        fail(
+          'Module ($r, $c) of version ${qr.version}: winding number '
+          '${winding[y * side + x]}, expected ${isDark ? 1 : 0}',
         );
-        covered[r * qr.size + c]++;
       }
     }
   }
-  for (var r = 0; r < qr.size; r++) {
-    for (var c = 0; c < qr.size; c++) {
-      expect(
-        covered[r * qr.size + c],
-        qr.isDark(r, c) ? 1 : 0,
-        reason: 'module ($r, $c), version ${qr.version}',
-      );
-    }
-  }
+}
+
+QrMatrix _grid(int version, bool Function(int row, int col) dark) {
+  final size = version * 4 + 17;
+  return QrMatrix.fromModules(
+    Uint8List.fromList([
+      for (var r = 0; r < size; r++)
+        for (var c = 0; c < size; c++) dark(r, c) ? 1 : 0,
+    ]),
+    version: version,
+    ecLevel: QrEcLevel.low,
+    mask: 0,
+  );
 }
 
 void main() {
@@ -190,22 +239,37 @@ void main() {
     }
   });
 
-  test('columns become one rectangle', () {
-    // Version 1: a 21 x 21 grid with the left half dark.
-    final modules = Uint8List.fromList([
-      for (var r = 0; r < 21; r++)
-        for (var c = 0; c < 21; c++) c < 10 ? 1 : 0,
-    ]);
-    final qr = QrMatrix.fromModules(
-      modules,
-      version: 1,
-      ecLevel: QrEcLevel.low,
-      mask: 0,
-    );
+  List<List<(int, int)>> outlinesOf(QrMatrix qr) {
     final drawing = _decode(encodeQrVectorGraphics(qr, quietZone: 0));
-    expect(drawing.paths[drawing.draws.last.$1], [
-      const Rectangle(0, 0, 10, 21),
+    return drawing.paths[drawing.draws.last.$1]!;
+  }
+
+  test('a solid block is one outline of four corners', () {
+    final qr = _grid(1, (r, c) => c < 10);
+    expect(outlinesOf(qr), [
+      [(10, 0), (10, 21), (0, 21), (0, 0)],
     ]);
+  });
+
+  test('a hole is an outline of its own, anticlockwise', () {
+    // A 7 x 7 ring like a finder pattern's outer square.
+    final qr = _grid(
+      1,
+      (r, c) => r < 7 && c < 7 && (r == 0 || r == 6 || c == 0 || c == 6),
+    );
+    _expectDraws(encodeQrVectorGraphics(qr, quietZone: 0), qr, quietZone: 0);
+    expect(outlinesOf(qr), [
+      [(7, 0), (7, 7), (0, 7), (0, 0)], // clockwise
+      [(1, 6), (6, 6), (6, 1), (1, 1)], // anticlockwise
+    ]);
+  });
+
+  test('modules touching at a corner stay separate outlines', () {
+    final qr = _grid(1, (r, c) => (r + c).isEven);
+    _expectDraws(encodeQrVectorGraphics(qr, quietZone: 0), qr, quietZone: 0);
+    final outlines = outlinesOf(qr);
+    expect(outlines, hasLength(221)); // one per dark module
+    expect(outlines.every((o) => o.length == 4), isTrue);
   });
 
   test('colours, a transparent background and no quiet zone', () {

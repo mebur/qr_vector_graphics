@@ -24,10 +24,10 @@ const int _nonZero = 0;
 /// [darkColor] and [lightColor] are 32-bit ARGB values such as
 /// `0xFF000000`. With [lightColor] null the background is transparent.
 ///
-/// All dark modules are one path, so antialiasing at a fractional scale
-/// leaves no seams between neighbouring modules. Horizontal runs of dark
-/// modules become rectangles, and a rectangle grows downwards while the
-/// next row has a run with the same start and length. Coordinates are
+/// Each connected dark area is drawn as its outline, with holes as
+/// outlines of their own (see [moduleOutlines]), so there are no edges
+/// between neighbouring dark modules and no seams where antialiasing at a
+/// fractional scale would meet. All outlines are one path. Coordinates are
 /// whole numbers, stored exactly in half precision.
 ///
 /// Uses only pure-Dart code, so it runs in isolates, on servers and in
@@ -59,17 +59,23 @@ Uint8List encodeQrVectorGraphics(
       ? null
       : codec.writeFill(buffer, lightColor, _srcOver);
 
-  final rects = moduleRectangles(qr);
-  final types = Uint8List(rects.length * 5);
-  final points = Float32List(rects.length * 8);
-  for (var i = 0; i < rects.length; i++) {
-    final rect = rects[i];
-    final x = (rect.col + quietZone).toDouble();
-    final y = (rect.row + quietZone).toDouble();
-    final x2 = x + rect.width;
-    final y2 = y + rect.height;
-    types.setAll(i * 5, _rectangleTypes);
-    points.setAll(i * 8, [x, y, x2, y, x2, y2, x, y2]);
+  final outlines = moduleOutlines(qr);
+  var corners = 0;
+  for (final outline in outlines) {
+    corners += outline.length;
+  }
+  // Per outline: a move, a line to each further corner, a close.
+  final types = Uint8List(corners + outlines.length);
+  final points = Float32List(corners * 2);
+  var t = 0, p = 0;
+  for (final outline in outlines) {
+    for (var i = 0; i < outline.length; i++) {
+      final (x, y) = outline[i];
+      types[t++] = i == 0 ? ControlPointTypes.moveTo : ControlPointTypes.lineTo;
+      points[p++] = (x + quietZone).toDouble();
+      points[p++] = (y + quietZone).toDouble();
+    }
+    types[t++] = ControlPointTypes.close;
   }
 
   final s = side.toDouble();
@@ -106,65 +112,93 @@ void _checkColor(int color, String name) {
   }
 }
 
-/// A rectangle of dark modules, in module coordinates without the quiet
-/// zone.
-final class ModuleRectangle {
-  const ModuleRectangle(this.col, this.row, this.width, this.height);
-  final int col;
-  final int row;
-  final int width;
-  final int height;
-
-  @override
-  bool operator ==(Object other) =>
-      other is ModuleRectangle &&
-      other.col == col &&
-      other.row == row &&
-      other.width == width &&
-      other.height == height;
-
-  @override
-  int get hashCode => Object.hash(col, row, width, height);
-
-  @override
-  String toString() => 'ModuleRectangle($col, $row, $width x $height)';
-}
-
-/// Covers the dark modules of [qr] with rectangles that do not overlap.
+/// The outlines of the dark areas of [qr], as closed polygons of corner
+/// points in module coordinates without the quiet zone.
 ///
-/// Each maximal horizontal run of dark modules is part of exactly one
-/// rectangle; a rectangle spans the consecutive rows that have a run with
-/// the same start and length.
-List<ModuleRectangle> moduleRectangles(QrMatrix qr) {
+/// Every edge between a dark module and a light one (or the edge of the
+/// symbol) runs clockwise around its dark module: east along the top, south
+/// down the right, west along the bottom, north up the left. Edges between
+/// two dark modules cancel out. The remaining edges form closed loops, with
+/// the dark side always on the right, so the outline of an area runs
+/// clockwise and the outline of a hole in it anticlockwise: with either fill
+/// rule, a point inside a dark area has winding number 1, a point in a hole
+/// or outside 0. Where two dark modules touch only at a corner, the loop
+/// turns towards the module it came along, so diagonal neighbours stay
+/// separate loops. Only the points where a loop turns are kept.
+List<List<(int, int)>> moduleOutlines(QrMatrix qr) {
   final rows = qr.toRows();
   final size = qr.size;
-  final done = <ModuleRectangle>[];
-  // Rectangles still growing, by (start, length) of their run.
-  var open = <(int, int), (int, int)>{}; // run -> (first row, height)
-  for (var r = 0; r <= size; r++) {
-    final next = <(int, int), (int, int)>{};
-    if (r < size) {
-      final row = rows[r];
-      var c = 0;
-      while (c < size) {
-        if (!row[c]) {
-          c++;
-          continue;
-        }
-        final start = c;
-        while (c < size && row[c]) {
-          c++;
-        }
-        final run = (start, c - start);
-        final growing = open.remove(run);
-        next[run] = growing == null ? (r, 1) : (growing.$1, growing.$2 + 1);
-      }
+  bool dark(int r, int c) =>
+      r >= 0 && c >= 0 && r < size && c < size && rows[r][c];
+
+  // Outgoing edges at each grid point, one bit per direction.
+  final side = size + 1;
+  final out = Uint8List(side * side);
+  for (var r = 0; r < size; r++) {
+    for (var c = 0; c < size; c++) {
+      if (!rows[r][c]) continue;
+      if (!dark(r - 1, c)) out[r * side + c] |= 1 << _east;
+      if (!dark(r, c + 1)) out[r * side + c + 1] |= 1 << _south;
+      if (!dark(r + 1, c)) out[(r + 1) * side + c + 1] |= 1 << _west;
+      if (!dark(r, c - 1)) out[(r + 1) * side + c] |= 1 << _north;
     }
-    for (final MapEntry(key: (start, length), value: (first, height))
-        in open.entries) {
-      done.add(ModuleRectangle(start, first, length, height));
-    }
-    open = next;
   }
-  return done;
+
+  final outlines = <List<(int, int)>>[];
+  for (var start = 0; start < out.length; start++) {
+    while (out[start] != 0) {
+      // Follow one loop, taking each edge out of the set as it is used.
+      final points = <(int, int)>[];
+      var at = start;
+      var direction = _lowestBit(out[start]);
+      int? first;
+      while (true) {
+        final x = at % side, y = at ~/ side;
+        final edges = out[at];
+        // Turn right (towards the dark side) if possible, else go straight,
+        // else turn left.
+        final next = edges & (1 << ((direction + 1) % 4)) != 0
+            ? (direction + 1) % 4
+            : edges & (1 << direction) != 0
+            ? direction
+            : (direction + 3) % 4;
+        if (first == null) {
+          first = next;
+        } else if (next != direction) {
+          points.add((x, y));
+        }
+        assert(edges & (1 << next) != 0, 'A loop cannot end mid-way');
+        out[at] &= ~(1 << next);
+        direction = next;
+        at += _step(next, side);
+        if (at == start) {
+          // Closed. (Any closed walk will do: every grid point has as many
+          // edges in as out, so what is left still splits into loops.) The
+          // start is a corner if the loop arrives in another direction than
+          // it left.
+          if (direction != first) points.add((start % side, start ~/ side));
+          break;
+        }
+      }
+      outlines.add(points);
+    }
+  }
+  return outlines;
+}
+
+const int _east = 0, _south = 1, _west = 2, _north = 3;
+
+int _step(int direction, int side) => switch (direction) {
+  _east => 1,
+  _south => side,
+  _west => -1,
+  _ => -side,
+};
+
+int _lowestBit(int bits) {
+  var i = 0;
+  while (bits & (1 << i) == 0) {
+    i++;
+  }
+  return i;
 }
