@@ -19,8 +19,23 @@ QrVectorGraphic(
 standard asks for), a dark colour and a light colour; with `lightColor:
 null` the background is transparent. It draws the symbol as a picture each
 frame and keeps no bitmap; `strategy: RenderingStrategy.raster` keeps one
-at the size shown instead (see [Memory](#memory)). To use your own
-`VectorGraphic`, pass it a `QrBytesLoader`:
+at the size shown instead (see [Memory](#memory)).
+
+The symbol is crisp: each module is a whole number of device pixels,
+rounded down from the size you give, and the symbol is centred on a whole
+device pixel inside the widget, so every module edge falls between two
+pixels and nothing is left for antialiasing to blur. The widget keeps the
+size you give it; what the rounding takes off becomes a margin in the light
+colour. At 240 logical pixels, a version 21 symbol scaled to fit exactly
+would leave 11–33% of its pixels grey (device pixel ratio 3 to 1), and a
+version 40 symbol 20–58%; snapped, none are. Pass `snapToPixels: false` to
+fill the widget exactly instead, which also happens when there is less than
+one device pixel per module. Snapping assumes the widget starts on a whole
+device pixel, as it does unless an ancestor places it at a fraction of one.
+
+To use your own
+`VectorGraphic`, pass it a `QrBytesLoader` (it then fills the size you
+give it exactly, with no pixel snapping):
 
 ```dart
 VectorGraphic(loader: QrBytesLoader(qr), width: 240)
@@ -80,18 +95,19 @@ library was not initialized" without it.
 
 ## Compared with qr_gen's QrImageView
 
-Given the same `QrMatrix` and shown at a whole number of pixels per module,
-both widgets draw identical pixels (0 of up to 480,249 differ), and both
-show the symbol on the first frame. They differ in when they do the work
-(`tool/widget_compare_test.dart`; medians from `flutter test`, a debug VM
-with a software renderer, so compare the two rather than read them as
-device times):
+Both widgets snap modules to whole device pixels the same way. Given the
+same `QrMatrix` and shown at 240 logical pixels on a screen with 3 device
+pixels per logical pixel, they draw identical pixels (0 of 518,400 differ
+for each symbol below), and both show the symbol on the first frame. They
+differ in when they do the work (`tool/widget_compare_test.dart`; medians
+from `flutter test`, a debug VM with a software renderer, so compare the
+two rather than read them as device times):
 
 | Symbol | Build + first paint, QrVectorGraphic | Build + first paint, QrImageView | Repaint, QrVectorGraphic | Repaint, QrImageView |
 |---|---|---|---|---|
-| version 2 | 1.1 ms | 0.8 ms | 0.25 ms | 0.26 ms |
-| version 21 | 2.0 ms | 1.0 ms | 0.20 ms | 0.55 ms |
-| version 40 | 5.2 ms | 1.7 ms | 0.17 ms | 1.23 ms |
+| version 2 | 2.8 ms | 1.7 ms | 0.67 ms | 0.67 ms |
+| version 21 | 4.9 ms | 2.1 ms | 0.54 ms | 1.31 ms |
+| version 40 | 11.8 ms | 3.8 ms | 0.42 ms | 2.87 ms |
 
 * A new `QrVectorGraphic` encodes the matrix and vector_graphics decodes
   the bytes into a picture, so building costs more.
@@ -148,8 +164,10 @@ checks that the winding number is 1 at every dark module and 0 everywhere
 else, for every version, error correction level and three masks, for
 random grids from empty to full, and for holes and modules that touch only
 at a corner. `test/widget_test.dart` draws the widget with both rendering
-strategies and checks every module's pixels, and that there are no seams
-at a fractional scale.
+strategies and checks every module's pixels; that at fractional sizes and
+device pixel ratios every pixel is exactly dark or light, with each module a
+whole number of device pixels and the symbol centred; and that, unsnapped,
+there are no seams at a fractional scale.
 
 ```sh
 flutter test

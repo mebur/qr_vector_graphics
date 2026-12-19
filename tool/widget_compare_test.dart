@@ -1,5 +1,6 @@
 // Compares QrVectorGraphic with qr_gen's own QrImageView, given the same
-// QrMatrix and shown at the same size: whether they draw the same pixels,
+// QrMatrix and shown at 240 logical pixels on a screen with 3 device
+// pixels per logical pixel: whether they draw the same pixels,
 // whether the symbol is there on the first frame, and how long building
 // and repainting take.
 //
@@ -38,7 +39,9 @@ Future<ByteData> _pixels(WidgetTester tester) async {
   final boundary =
       _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   return (await tester.runAsync(() async {
-    final image = await boundary.toImage();
+    final image = await boundary.toImage(
+      pixelRatio: tester.view.devicePixelRatio,
+    );
     final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
     image.dispose();
     return data!;
@@ -53,15 +56,14 @@ double _median(List<int> micros) {
 void main() {
   testWidgets('QrVectorGraphic vs QrImageView', (tester) async {
     tester.view
-      ..devicePixelRatio = 1
-      ..physicalSize = const Size(1200, 1200);
+      ..devicePixelRatio = 3
+      ..physicalSize = const Size(3600, 3600);
     addTearDown(tester.view.reset);
 
     for (final data in ['https://example.com/', 'x' * 900, 'x' * 2900]) {
       final qr = QrEncoder.encode(data, ecLevel: QrEcLevel.low);
-      final side = qr.size + 8;
-      // Whole pixels per module, so both draw module edges on pixel edges.
-      final px = (side * (720 ~/ side)).toDouble();
+      // Both snap modules to whole device pixels.
+      const px = 240.0;
       final widgets = <String, Widget Function()>{
         'QrVectorGraphic': () => QrVectorGraphic(qr, width: px),
         "qr_gen's QrImageView": () =>
@@ -69,7 +71,7 @@ void main() {
       };
       print(
         '${data.length} characters, version ${qr.version} '
-        '(${qr.size}x${qr.size}), shown at ${px.round()} px:',
+        '(${qr.size}x${qr.size}), shown at ${px.round()} logical px:',
       );
 
       final images = <String, ByteData>{};
@@ -78,7 +80,8 @@ void main() {
         await tester.pumpWidget(_frame(const SizedBox()));
         await tester.pumpWidget(_frame(make()));
         final first = await _pixels(tester);
-        final centre = ((px ~/ 2) * px.toInt() + px ~/ 2) * 4;
+        final w = (px * 3).toInt();
+        final centre = ((w ~/ 2) * w + w ~/ 2) * 4;
         final blank =
             first.lengthInBytes <= centre ||
             first.getUint32(centre) == 0xFF0000FF; // only the red box

@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:qr_gen/qr_encoder.dart';
@@ -64,6 +66,16 @@ class _BytesKey {
 /// The symbol is square; give [width] or [height], or both. With neither, it
 /// takes the size of the drawing in modules, which is usually too small.
 ///
+/// The widget takes the size it is given, but by default the symbol inside
+/// it is snapped to whole device pixels ([snapToPixels]): each module is a
+/// whole number of device pixels wide, rounded down, and the symbol is
+/// centred on a whole device pixel, so module edges fall between pixels and
+/// antialiasing leaves no grey edges. What the rounding takes off goes to
+/// the margin around the symbol, which has the [lightColor]. This assumes the widget itself starts on a
+/// whole device pixel, as it does unless an ancestor places it at a
+/// fraction of one. With less than one device pixel per module, or with
+/// [snapToPixels] false, the symbol fills the widget exactly instead.
+///
 /// By default it is drawn as a picture each frame, like a `CustomPainter`,
 /// and keeps no bitmap. With [RenderingStrategy.raster], `VectorGraphic`
 /// instead keeps a bitmap at the size it is shown (width x height x 4 bytes
@@ -81,6 +93,7 @@ class QrVectorGraphic extends StatefulWidget {
     this.height,
     this.semanticsLabel,
     this.strategy = RenderingStrategy.picture,
+    this.snapToPixels = true,
   });
 
   /// The symbol, for example from `QrEncoder.encode`.
@@ -100,6 +113,10 @@ class QrVectorGraphic extends StatefulWidget {
 
   /// Whether to draw a picture each frame (the default) or keep a bitmap.
   final RenderingStrategy strategy;
+
+  /// Whether to make each module a whole number of device pixels, for
+  /// crisp edges, rather than fill the widget exactly.
+  final bool snapToPixels;
 
   @override
   State<QrVectorGraphic> createState() => _QrVectorGraphicState();
@@ -126,12 +143,42 @@ class _QrVectorGraphicState extends State<QrVectorGraphic> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) => createCompatVectorGraphic(
+  Widget _graphic(double? width, double? height) => createCompatVectorGraphic(
     loader: _loader,
-    width: widget.width,
-    height: widget.height,
+    width: width,
+    height: height,
     semanticsLabel: widget.semanticsLabel,
     strategy: widget.strategy,
   );
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.snapToPixels) return _graphic(widget.width, widget.height);
+
+    final modules = widget.qr.size + 2 * widget.quietZone;
+    final boxWidth = widget.width ?? widget.height ?? modules.toDouble();
+    final boxHeight = widget.height ?? boxWidth;
+    final dpr =
+        MediaQuery.maybeDevicePixelRatioOf(context) ??
+        View.of(context).devicePixelRatio;
+    final modulePx = (min(boxWidth, boxHeight) * dpr / modules).floor();
+    if (modulePx < 1) return _graphic(widget.width, widget.height);
+
+    final symbolPx = modulePx * modules;
+    final left = ((boxWidth * dpr - symbolPx) / 2).floor() / dpr;
+    final top = ((boxHeight * dpr - symbolPx) / 2).floor() / dpr;
+    final light = widget.lightColor;
+    final box = SizedBox(
+      width: boxWidth,
+      height: boxHeight,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: Padding(
+          padding: EdgeInsets.only(left: left, top: top),
+          child: _graphic(symbolPx / dpr, symbolPx / dpr),
+        ),
+      ),
+    );
+    return light == null ? box : ColoredBox(color: light, child: box);
+  }
 }

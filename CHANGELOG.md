@@ -7,3 +7,6 @@
 * `QrVectorGraphic`, a widget, and `QrBytesLoader`, a `BytesLoader` for
   `VectorGraphic`. The widget draws a picture each frame by default and
   keeps no bitmap; `strategy: RenderingStrategy.raster` keeps one.
+  Modules are snapped to whole device pixels for crisp edges, with the rest
+  of the widget's size as a margin in the light colour; `snapToPixels:
+  false` fills the widget exactly.
