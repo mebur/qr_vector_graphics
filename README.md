@@ -78,6 +78,35 @@ yourself, turn off its three optimizers (`enableMaskingOptimizer`,
 PathOps library that only the build-time tool has, and throw "PathOps
 library was not initialized" without it.
 
+## Compared with qr_gen's QrImageView
+
+Given the same `QrMatrix` and shown at a whole number of pixels per module,
+both widgets draw identical pixels (0 of up to 480,249 differ), and both
+show the symbol on the first frame. They differ in when they do the work
+(`tool/widget_compare_test.dart`; medians from `flutter test`, a debug VM
+with a software renderer, so compare the two rather than read them as
+device times):
+
+| Symbol | Build + first paint, QrVectorGraphic | Build + first paint, QrImageView | Repaint, QrVectorGraphic | Repaint, QrImageView |
+|---|---|---|---|---|
+| version 2 | 1.1 ms | 0.8 ms | 0.25 ms | 0.26 ms |
+| version 21 | 2.0 ms | 1.0 ms | 0.20 ms | 0.55 ms |
+| version 40 | 5.2 ms | 1.7 ms | 0.17 ms | 1.23 ms |
+
+* A new `QrVectorGraphic` encodes the matrix and vector_graphics decodes
+  the bytes into a picture, so building costs more.
+* A repaint draws that picture again, the same cost at any size, while
+  `QrImageView` builds its path again on every repaint. This matters when
+  something above the symbol repaints often, such as an animation without
+  a repaint boundary.
+* Neither keeps a bitmap (see [Memory](#memory)). `QrVectorGraphic` also
+  keeps the encoded bytes and the decoded picture.
+* The times cover the Dart side of painting only; drawing the path on the
+  GPU is not measured here, and the two paths are about the same size.
+* `QrImageView` offers more: module shapes other than squares, eye styles,
+  an embedded image and an error builder. `QrVectorGraphic` draws square
+  modules, with colours, a quiet zone and a rendering strategy.
+
 ## Memory
 
 Peak memory of one encode, in a compiled process, beyond one that only
