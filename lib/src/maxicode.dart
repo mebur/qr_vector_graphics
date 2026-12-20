@@ -1,7 +1,7 @@
-import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'eci_charsets.dart';
 import 'maxicode_tables.dart';
 
 /// A MaxiCode symbol (ISO/IEC 16023): 33 rows of hexagonal modules, 30 in
@@ -88,14 +88,14 @@ final class MaxiCode {
     return _symbol(mode, [mode, ...message.take(9)], message.sublist(9));
   }
 
-  /// Encodes [text] like [MaxiCode.encode], one byte per character where
-  /// it can: in ISO 8859-1 (Latin-1), which needs no ECI; otherwise in
-  /// Windows-1252 (ECI 23), which adds € – — ‘ ’ “ ” • … ™ Š š Ž ž Œ œ Ÿ
-  /// and a few more; otherwise in Windows-1250 (ECI 21), for Central
-  /// European text such as Polish, Czech and Hungarian (Ł ą ę ő ű č ř ů);
-  /// otherwise in Windows-1251 (ECI 22), for Cyrillic text such as
-  /// Russian, Ukrainian, Bulgarian and Serbian; otherwise in UTF-8
-  /// (ECI 26).
+  /// Encodes [text] like [MaxiCode.encode]: in ISO 8859-1 (Latin-1) with
+  /// no ECI, which every decoder reads, if it holds the text; otherwise in
+  /// whichever character set an ECI names takes the fewest codewords:
+  /// ISO 8859-2 to -16 (ECI 4 to 18); Windows-1250, -1251, -1252 and -1256
+  /// (ECI 21 to 24); Shift JIS (20), Big5 (28), GB2312 (29, read as
+  /// GB18030) and EUC-KR (30); UTF-16 (25) or UTF-8 (26). When several
+  /// take as few, it prefers Windows-1252, -1250 and -1251, then that
+  /// order.
   ///
   /// zint tries Windows-1250 before Windows-1252, so for text both hold,
   /// such as "Malmö–Köpenhamn", it writes ECI 21 where this writes ECI 23.
@@ -125,7 +125,8 @@ final class MaxiCode {
   /// [MaxiCode.encode]: one symbol if it fits, or else a structured append
   /// sequence, each symbol holding as much as fits after its two-codeword
   /// marker. An [eci] goes in every symbol, so each reads right on its
-  /// own; with `eci: 26` (UTF-8), no character is split between symbols.
+  /// own; with UTF-8, UTF-16 or a two-byte character set, no character is
+  /// split between symbols.
   ///
   /// Throws an [ArgumentError] if [data] needs more than 8 symbols.
   static List<MaxiCode> encodeSequence(
@@ -142,6 +143,7 @@ final class MaxiCode {
       return [MaxiCode.encode(data, mode: mode, eci: eci)];
     }
     final room = capacity - designator - 2;
+    final starts = characterStarts(data, eci);
     final parts = <List<int>>[];
     var start = 0;
     while (start < data.length) {
@@ -157,8 +159,8 @@ final class MaxiCode {
       // the longest that could fit down.
       var end = min(data.length, start + 2 * room);
       while (end > start &&
-          (_encodeText(data.sublist(start, end)).codewords.length > room ||
-              eci == 26 && end < data.length && data[end] & 0xC0 == 0x80)) {
+          (!starts[end] ||
+              _encodeText(data.sublist(start, end)).codewords.length > room)) {
         end--;
       }
       if (end == start) {
@@ -581,103 +583,25 @@ List<int> _reedSolomon(List<int> data, int count) {
 }
 
 /// [text] as bytes and the ECI that says how to read them, as
-/// [MaxiCode.encodeText] chooses: ISO 8859-1 and no ECI, Windows-1252 and
-/// ECI 23, Windows-1250 and ECI 21, Windows-1251 and ECI 22, or UTF-8 and
-/// ECI 26.
+/// [MaxiCode.encodeText] chooses: ISO 8859-1 and no ECI if it holds the
+/// text; otherwise whichever character set takes the fewest codewords,
+/// ECI designator included. Useful for the message of
+/// [MaxiCode.structuredCarrier].
 (List<int>, int?) maxiCodeTextBytes(String text) {
   final runes = text.runes.toList();
   if (runes.every((r) => r < 256)) return (runes, null);
-  for (final page in _codePages) {
-    final bytes = <int>[];
-    for (final rune in runes) {
-      final byte = rune < 0x80 ? rune : page.bytes[rune];
-      if (byte == null) break;
-      bytes.add(byte);
+  late List<int> bestBytes;
+  late int bestEci;
+  int? bestCost;
+  for (final charset in eciCharsets) {
+    final bytes = charset.encode(text);
+    if (bytes == null) continue;
+    final cost =
+        _eciDesignator(charset.eci).length +
+        _encodeText(bytes).codewords.length;
+    if (bestCost == null || cost < bestCost) {
+      (bestBytes, bestEci, bestCost) = (bytes, charset.eci, cost);
     }
-    if (bytes.length == runes.length) return (bytes, page.eci);
   }
-  return (utf8.encode(text), 26);
+  return (bestBytes, bestEci);
 }
-
-/// A single-byte code page: ASCII below 0x80, and the characters of
-/// [high] at 0x80 to 0xFF (0 where a byte is unassigned).
-final class _CodePage {
-  _CodePage(this.eci, List<int> high)
-    : bytes = {
-        for (var i = 0; i < 128; i++)
-          if (high[i] != 0) high[i]: 0x80 + i,
-      };
-
-  final int eci;
-
-  /// From character to byte, for 0x80 to 0xFF.
-  final Map<int, int> bytes;
-}
-
-/// The code pages [maxiCodeTextBytes] tries, in order.
-final List<_CodePage> _codePages = [
-  _CodePage(23, _windows1252High),
-  _CodePage(21, _windows1250High),
-  _CodePage(22, _windows1251High),
-];
-
-// The characters at 0x80 to 0xFF, 0 where a byte is unassigned, as Java
-// and Python decode them.
-// dart format off
-const List<int> _windows1252High = [
-  0x20AC, 0x0000, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
-  0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x0000, 0x017D, 0x0000,
-  0x0000, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-  0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x0000, 0x017E, 0x0178,
-  0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7,
-  0x00A8, 0x00A9, 0x00AA, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x00AF,
-  0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4, 0x00B5, 0x00B6, 0x00B7,
-  0x00B8, 0x00B9, 0x00BA, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x00BF,
-  0x00C0, 0x00C1, 0x00C2, 0x00C3, 0x00C4, 0x00C5, 0x00C6, 0x00C7,
-  0x00C8, 0x00C9, 0x00CA, 0x00CB, 0x00CC, 0x00CD, 0x00CE, 0x00CF,
-  0x00D0, 0x00D1, 0x00D2, 0x00D3, 0x00D4, 0x00D5, 0x00D6, 0x00D7,
-  0x00D8, 0x00D9, 0x00DA, 0x00DB, 0x00DC, 0x00DD, 0x00DE, 0x00DF,
-  0x00E0, 0x00E1, 0x00E2, 0x00E3, 0x00E4, 0x00E5, 0x00E6, 0x00E7,
-  0x00E8, 0x00E9, 0x00EA, 0x00EB, 0x00EC, 0x00ED, 0x00EE, 0x00EF,
-  0x00F0, 0x00F1, 0x00F2, 0x00F3, 0x00F4, 0x00F5, 0x00F6, 0x00F7,
-  0x00F8, 0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x00FD, 0x00FE, 0x00FF,
-];
-
-const List<int> _windows1250High = [
-  0x20AC, 0x0000, 0x201A, 0x0000, 0x201E, 0x2026, 0x2020, 0x2021,
-  0x0000, 0x2030, 0x0160, 0x2039, 0x015A, 0x0164, 0x017D, 0x0179,
-  0x0000, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-  0x0000, 0x2122, 0x0161, 0x203A, 0x015B, 0x0165, 0x017E, 0x017A,
-  0x00A0, 0x02C7, 0x02D8, 0x0141, 0x00A4, 0x0104, 0x00A6, 0x00A7,
-  0x00A8, 0x00A9, 0x015E, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x017B,
-  0x00B0, 0x00B1, 0x02DB, 0x0142, 0x00B4, 0x00B5, 0x00B6, 0x00B7,
-  0x00B8, 0x0105, 0x015F, 0x00BB, 0x013D, 0x02DD, 0x013E, 0x017C,
-  0x0154, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x0139, 0x0106, 0x00C7,
-  0x010C, 0x00C9, 0x0118, 0x00CB, 0x011A, 0x00CD, 0x00CE, 0x010E,
-  0x0110, 0x0143, 0x0147, 0x00D3, 0x00D4, 0x0150, 0x00D6, 0x00D7,
-  0x0158, 0x016E, 0x00DA, 0x0170, 0x00DC, 0x00DD, 0x0162, 0x00DF,
-  0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7,
-  0x010D, 0x00E9, 0x0119, 0x00EB, 0x011B, 0x00ED, 0x00EE, 0x010F,
-  0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7,
-  0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
-];
-
-const List<int> _windows1251High = [
-  0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021,
-  0x20AC, 0x2030, 0x0409, 0x2039, 0x040A, 0x040C, 0x040B, 0x040F,
-  0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-  0x0000, 0x2122, 0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F,
-  0x00A0, 0x040E, 0x045E, 0x0408, 0x00A4, 0x0490, 0x00A6, 0x00A7,
-  0x0401, 0x00A9, 0x0404, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x0407,
-  0x00B0, 0x00B1, 0x0406, 0x0456, 0x0491, 0x00B5, 0x00B6, 0x00B7,
-  0x0451, 0x2116, 0x0454, 0x00BB, 0x0458, 0x0405, 0x0455, 0x0457,
-  0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417,
-  0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F,
-  0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427,
-  0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F,
-  0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437,
-  0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F,
-  0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447,
-  0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F,
-];
-// dart format on

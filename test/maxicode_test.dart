@@ -9,7 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_vector_graphics/qr_vector_graphics.dart';
 import 'package:qr_vector_graphics/src/maxicode_drawing.dart'
     show maxiCodeOutlines;
+import 'package:qr_vector_graphics/src/eci_charsets.dart';
 import 'package:qr_vector_graphics/src/maxicode_tables.dart';
+import 'package:qr_vector_graphics/src/pixel_snap.dart';
 import 'package:vector_graphics_codec/vector_graphics_codec.dart';
 
 final double _long = 2 / sqrt(3);
@@ -552,9 +554,10 @@ void main() {
     expect(sequence.map(mode), everyElement(6));
   });
 
-  test('text in the most compact character set', () {
+  test('text in the character set with the fewest codewords', () {
     for (final (text, bytes, eci) in [
       ('', <int>[], null),
+      // Latin-1 with no ECI, which every decoder reads.
       ('Malmö Ångström ÿ', latin1.encode('Malmö Ångström ÿ'), null),
       // Windows-1252 puts these in 0x80 to 0x9F.
       (
@@ -566,47 +569,48 @@ void main() {
         ],
         23,
       ),
+      // Windows-1252 and -1250 take the same codewords: -1252 first.
       (
         'Malmö–Köpenhamn',
         [...latin1.encode('Malmö'), 0x96, ...latin1.encode('Köpenhamn')],
         23,
       ),
-      // Not in Windows-1252: Windows-1250.
       (
         'Łódź – 5 €',
         [0xA3, 0xF3, 0x64, 0x9F, 0x20, 0x96, 0x20, 0x35, 0x20, 0x80],
         21,
       ),
       ('Příliš', [0x50, 0xF8, 0xED, 0x6C, 0x69, 0x9A], 21),
-      ('őű ˇ˙', [0xF5, 0xFB, 0x20, 0xA1, 0xFF], 21),
-      // Not in those: Windows-1251.
       ('Привет', [0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2], 22),
-      (
-        'Київ – «Ґ» €',
-        [
-          0xCA,
-          0xE8,
-          0xBF,
-          0xE2,
-          0x20,
-          0x96,
-          0x20,
-          0xAB,
-          0xA5,
-          0xBB,
-          0x20,
-          0x88,
-        ],
-        22,
-      ),
       ('Ђорђе', [0x80, 0xEE, 0xF0, 0x90, 0xE5], 22),
-      // In none: UTF-8.
-      ('Ελλάδα', utf8.encode('Ελλάδα'), 26),
+      // ISO 8859-7, -8 and -11.
+      ('Ελλάδα', [0xC5, 0xEB, 0xEB, 0xDC, 0xE4, 0xE1], 9),
+      ('שלום', [0xF9, 0xEC, 0xE5, 0xED], 10),
+      ('สวัสดี', [0xCA, 0xC7, 0xD1, 0xCA, 0xB4, 0xD5], 13),
+      // Shift JIS half-width katakana, one byte each; GB2312 and EUC-KR
+      // two bytes a character.
+      ('ｶﾀｶﾅ', [0xB6, 0xC0, 0xB6, 0xC5], 20),
+      (
+        '北京市朝阳区',
+        [
+          0xB1, 0xB1, 0xBE, 0xA9, 0xCA, 0xD0, 0xB3, 0xAF, 0xD1, 0xF4, 0xC7, //
+          0xF8,
+        ],
+        29,
+      ),
+      // UTF-16, two bytes even for ASCII, takes fewer codewords here.
+      (
+        '東京都港区',
+        [
+          0x67, 0x71, 0x4E, 0xAC, 0x90, 0xFD, 0x6E, 0x2F, 0x53, 0x3A, //
+        ],
+        25,
+      ),
+      // In no single character set: UTF-8.
       ('€ 🚆', utf8.encode('€ 🚆'), 26),
       ('Ł ñ', utf8.encode('Ł ñ'), 26),
-      ('Ł Œ', utf8.encode('Ł Œ'), 26),
-      ('Ł Ж', utf8.encode('Ł Ж'), 26),
       ('Ж ä', utf8.encode('Ж ä'), 26),
+      ('你好 Привет', utf8.encode('你好 Привет'), 26),
     ]) {
       final (gotBytes, gotEci) = maxiCodeTextBytes(text);
       expect(gotBytes, bytes, reason: text);
@@ -617,35 +621,88 @@ void main() {
         reason: text,
       );
     }
-    // Every Windows-1250 byte, after Ł, which only Windows-1250 holds.
-    var assigned = 0;
-    for (var byte = 0x80; byte < 0x100; byte++) {
-      if ([0x81, 0x83, 0x88, 0x90, 0x98].contains(byte)) continue;
-      final char = String.fromCharCode(_cp1250[byte - 0x80]);
-      final (bytes, eci) = maxiCodeTextBytes('Ł$char');
-      expect(bytes, [0xA3, byte], reason: char);
-      expect(eci, 21, reason: char);
-      assigned++;
+    // A character from each character set, in it.
+    for (final (eci, text, bytes) in [
+      (4, 'Ł', [0xA3]),
+      (5, 'Ħ', [0xA1]),
+      (6, 'ĸ', [0xA2]),
+      (7, 'Ж', [0xB6]),
+      (8, 'ع', [0xD9]),
+      (9, 'Ω', [0xD9]),
+      (10, 'א', [0xE0]),
+      (11, 'ğ', [0xF0]),
+      (12, 'Ŋ', [0xAF]),
+      (13, 'ก', [0xA1]),
+      (15, 'ž', [0xFE]),
+      (16, 'Ŵ', [0xD0]),
+      (17, '€', [0xA4]),
+      (18, 'Ș', [0xAA]),
+      (21, '–', [0x96]),
+      (22, 'Ж', [0xC6]),
+      (23, '€', [0x80]),
+      (24, 'پ', [0x81]),
+      (20, 'A東ｶ', [0x41, 0x93, 0x8C, 0xB6]),
+      (28, 'A中', [0x41, 0xA4, 0xA4]),
+      (29, 'A中', [0x41, 0xD6, 0xD0]),
+      (30, 'A한', [0x41, 0xC7, 0xD1]),
+      (25, 'A🚆', [0x00, 0x41, 0xD8, 0x3D, 0xDE, 0x86]),
+      (26, 'A🚆', [0x41, 0xF0, 0x9F, 0x9A, 0x86]),
+    ]) {
+      final charset = eciCharsets.singleWhere((c) => c.eci == eci);
+      expect(charset.encode(text), bytes, reason: '$eci');
     }
-    expect(assigned, 123);
-    // Every Windows-1251 byte, after Ж, which only Windows-1251 holds.
-    assigned = 0;
-    for (var byte = 0x80; byte < 0x100; byte++) {
-      if (byte == 0x98) continue;
-      final char = String.fromCharCode(_cp1251[byte - 0x80]);
-      final (bytes, eci) = maxiCodeTextBytes('Ж$char');
-      expect(bytes, [0xC6, byte], reason: char);
-      expect(eci, 22, reason: char);
-      assigned++;
-    }
-    expect(assigned, 127);
-    final long = '“Göteborg” – Malmö – Köpenhamn … ' * 8;
-    final (bytes, eci) = maxiCodeTextBytes(long);
-    expect(eci, 23);
     expect(
-      MaxiCode.encodeTextSequence(long),
-      MaxiCode.encodeSequence(bytes, eci: 23),
+      [for (final c in eciCharsets) c.eci],
+      [
+        23, 21, 22, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 24, 20, //
+        28, 29, 30, 26, 25,
+      ],
     );
+    // Characters the decoders read otherwise are left out: Shift JIS
+    // 0x815F reads as a backslash, and these three are not in Big5 for
+    // Java and zxing-cpp.
+    expect(eciCharsets.singleWhere((c) => c.eci == 20).encode('＼'), isNull);
+    for (final char in ['╴', '￣', 'ˍ']) {
+      expect(eciCharsets.singleWhere((c) => c.eci == 28).encode(char), isNull);
+    }
+    // Where characters start, so that a sequence splits none.
+    expect(characterStarts(utf8.encode('aö🚆'), 26), [
+      true, true, false, true, false, false, false, true, //
+    ]);
+    expect(
+      characterStarts([0x00, 0x41, 0xD8, 0x3D, 0xDE, 0x86, 0x4E, 0x2D], 25),
+      [
+        true, false, true, false, false, false, true, false, true, //
+      ],
+    );
+    expect(characterStarts([0x41, 0x93, 0x8C, 0xB6, 0x93], 20), [
+      true, true, false, true, true, true, //
+    ]);
+    expect(characterStarts([0xE0, 0xE1], 23), [true, true, true]);
+    for (final (text, eci) in [
+      ('“Göteborg” – Malmö – Köpenhamn … ' * 8, 23),
+      ('北京市朝阳区建国门外大街一号 中国邮政 ' * 8, 29),
+      ('東京都港区芝公園四丁目 日本郵便 こんにちは ' * 6, 20),
+    ]) {
+      final (bytes, chosen) = maxiCodeTextBytes(text);
+      expect(chosen, eci);
+      final sequence = MaxiCode.encodeTextSequence(text);
+      expect(sequence.length, greaterThan(2));
+      expect(sequence, MaxiCode.encodeSequence(bytes, eci: eci));
+    }
+    // A UTF-16 sequence with emoji splits between characters only: each
+    // symbol's text, read back from its codewords, starts a character.
+    final utf16 = eciCharsets.singleWhere((c) => c.eci == 25);
+    final bytes = utf16.encode('🚆A東' * 40)!;
+    final sequence = MaxiCode.encodeSequence(bytes, eci: 25);
+    expect(sequence.length, greaterThan(2));
+    final starts = characterStarts(bytes, 25);
+    var offset = 0;
+    for (final symbol in sequence) {
+      expect(starts[offset], isTrue);
+      offset += _decodedBytes(symbol).length;
+    }
+    expect(offset, bytes.length);
   });
 
   test('code set locks and multiple shifts', () {
@@ -695,6 +752,34 @@ void main() {
     ]);
     // A single one takes SHIFTA (59).
     expect(start('abcA def'.codeUnits, 9), [63, 1, 2, 3, 59, 1, 47, 4, 5]);
+    // Runs from every set, read back as the standard defines the codes.
+    final random = Random(16023);
+    final pools = [
+      [for (var b = 0x41; b <= 0x5A; b++) b, 0x20, 0x30, 0x31],
+      [for (var b = 0x61; b <= 0x7A; b++) b],
+      [for (var b = 0xC0; b <= 0xDF; b++) b],
+      [for (var b = 0xE0; b <= 0xFF; b++) b],
+      [for (var b = 0x80; b <= 0xBF; b++) b, 0x00, 0x7F],
+      [for (var b = 0x30; b <= 0x39; b++) b],
+    ];
+    var checked = 0;
+    while (checked < 300) {
+      final data = <int>[];
+      for (var run = random.nextInt(8); run >= 0; run--) {
+        final pool = pools[random.nextInt(pools.length)];
+        for (var k = random.nextInt(12); k >= 0; k--) {
+          data.add(pool[random.nextInt(pool.length)]);
+        }
+      }
+      final MaxiCode symbol;
+      try {
+        symbol = MaxiCode.encode(data);
+      } on ArgumentError {
+        continue;
+      }
+      expect(_decodedBytes(symbol), data, reason: '$data');
+      checked++;
+    }
   });
 
   test('every byte', () {
@@ -792,6 +877,98 @@ void main() {
         expect(red, symbol.isDark(r, c) ? 0 : 255, reason: 'row $r, column $c');
       }
     }
+  });
+
+  testWidgets('snaps the modules to device pixels', (tester) async {
+    // At 157 logical pixels and 2 device pixels each, a module is 9.8
+    // device pixels: snapped, 9, starting on a whole pixel although the
+    // widget sits 10.3 logical pixels in.
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(400, 400);
+    addTearDown(tester.view.reset);
+    final symbol = MaxiCode.encode('Hello, MaxiCode! 0123456789'.codeUnits);
+    late ByteData last;
+    Future<int> greys({required bool snap, double width = 157}) async {
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: _key,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 10.3, top: 5.7),
+              child: MaxiCodeVectorGraphic(
+                symbol,
+                width: width,
+                snapToPixels: snap,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(
+        find.byType(PixelSnap),
+        snap && width > 100 ? findsOne : findsNothing,
+      );
+      final bytes = (await tester.runAsync(() async {
+        final boundary =
+            _key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        final image = await boundary.toImage(pixelRatio: 2);
+        return (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+      }))!;
+      last = bytes;
+      var count = 0;
+      for (var i = 0; i < bytes.lengthInBytes; i += 4) {
+        final red = bytes.getUint8(i);
+        if (red > 8 && red < 247) count++;
+      }
+      return count;
+    }
+
+    final unsnapped = await greys(snap: false);
+    final snapped = await greys(snap: true);
+    expect(snapped, lessThan(unsnapped * 0.9), reason: '$snapped, $unsnapped');
+    // On even rows (odd rows are half of 9 pixels across), the left side
+    // of each dark hexagon with a light one to its left is a pixel edge:
+    // a dark pixel in, a light one out, for some whole-pixel origin.
+    final edges = [
+      for (var r = 0; r < MaxiCode.rows; r += 2)
+        for (var c = 0; c < MaxiCode.columns; c++)
+          if (symbol.isDark(r, c) &&
+              (c == 0 || !symbol.isDark(r, c - 1)) &&
+              ((c - 14.5).abs() > 5 || (r - 16).abs() > 6))
+            (r, c),
+    ];
+    expect(edges.length, greaterThan(40));
+    int red(int x, int y) => last.getUint8((y * 400 + x) * 4);
+    bool crispAt(int x0, int y0) => edges.every((e) {
+      final (r, c) = e;
+      final (_, cy) = _centre(r, c);
+      final x = x0 + (1 + c) * 9, y = y0 + ((1 + cy) * 9).floor();
+      return red(x, y) == 0 && red(x - 1, y) == 255;
+    });
+    // The sides span a few pixel rows, so only the x origin is unique:
+    // 10.3 logical pixels are 20.6 device pixels, plus 13 to centre the
+    // smaller symbol, snapped to 34.
+    expect(
+      {
+        for (var x0 = 0; x0 < 40; x0++)
+          for (var y0 = 0; y0 < 40; y0++)
+            if (crispAt(x0, y0)) x0,
+      },
+      {34},
+    );
+    // The box keeps its size; the symbol inside is 9 x 32 device pixels.
+    expect(
+      tester.getSize(find.byType(MaxiCodeVectorGraphic)).width,
+      closeTo(157, 1e-5),
+    );
+    await greys(snap: true);
+    expect(
+      tester.getSize(find.byType(PixelSnap)).width,
+      closeTo(9 * 32 / 2, 1e-5),
+    );
+    // Below 4 device pixels a module, it fills the box unsnapped.
+    await greys(snap: true, width: 60);
   });
 
   testWidgets('redraws when the symbol changes', (tester) async {
@@ -1201,50 +1378,6 @@ const _windows1252 = [
   '#.#.....#....###.#..#......##.',
 ];
 
-/// Windows-1251 at 0x80 to 0xFF, as Python's cp1251 codec decodes it
-/// (0 where unassigned); Java's windows-1251 agrees.
-// dart format off
-const _cp1251 = [
-  0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021,
-  0x20AC, 0x2030, 0x0409, 0x2039, 0x040A, 0x040C, 0x040B, 0x040F,
-  0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-  0x0000, 0x2122, 0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F,
-  0x00A0, 0x040E, 0x045E, 0x0408, 0x00A4, 0x0490, 0x00A6, 0x00A7,
-  0x0401, 0x00A9, 0x0404, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x0407,
-  0x00B0, 0x00B1, 0x0406, 0x0456, 0x0491, 0x00B5, 0x00B6, 0x00B7,
-  0x0451, 0x2116, 0x0454, 0x00BB, 0x0458, 0x0405, 0x0455, 0x0457,
-  0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417,
-  0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F,
-  0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427,
-  0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F,
-  0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437,
-  0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F,
-  0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447,
-  0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F,
-];
-
-/// Windows-1250 at 0x80 to 0xFF, as Python's cp1250 codec decodes it
-/// (0 where unassigned); Java's windows-1250 agrees.
-const _cp1250 = [
-  0x20AC, 0x0000, 0x201A, 0x0000, 0x201E, 0x2026, 0x2020, 0x2021,
-  0x0000, 0x2030, 0x0160, 0x2039, 0x015A, 0x0164, 0x017D, 0x0179,
-  0x0000, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-  0x0000, 0x2122, 0x0161, 0x203A, 0x015B, 0x0165, 0x017E, 0x017A,
-  0x00A0, 0x02C7, 0x02D8, 0x0141, 0x00A4, 0x0104, 0x00A6, 0x00A7,
-  0x00A8, 0x00A9, 0x015E, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x017B,
-  0x00B0, 0x00B1, 0x02DB, 0x0142, 0x00B4, 0x00B5, 0x00B6, 0x00B7,
-  0x00B8, 0x0105, 0x015F, 0x00BB, 0x013D, 0x02DD, 0x013E, 0x017C,
-  0x0154, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x0139, 0x0106, 0x00C7,
-  0x010C, 0x00C9, 0x0118, 0x00CB, 0x011A, 0x00CD, 0x00CE, 0x010E,
-  0x0110, 0x0143, 0x0147, 0x00D3, 0x00D4, 0x0150, 0x00D6, 0x00D7,
-  0x0158, 0x016E, 0x00DA, 0x0170, 0x00DC, 0x00DD, 0x0162, 0x00DF,
-  0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7,
-  0x010D, 0x00E9, 0x0119, 0x00EB, 0x011B, 0x00ED, 0x00EE, 0x010F,
-  0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7,
-  0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
-];
-// dart format on
-
 const _windows1250 = [
   '.#.#####.#..###.....###.#..###',
   '#...##.....###.....###..#.##..',
@@ -1316,3 +1449,59 @@ const _windows1251 = [
   '.#..#.###.....#.##.##..##..##.',
   '#.##.#.#.#.#.#..#.##.#..#.####',
 ];
+
+/// The bytes a decoder reads from a mode 4 or 6 symbol, after any
+/// structured append marker and ECI, up to the first PAD: shifts,
+/// 2SHIFTA and 3SHIFTA, latches, locks and numeric compaction as ISO/IEC
+/// 16023 defines them, from the set tables.
+List<int> _decodedBytes(MaxiCode symbol) {
+  final codewords = List.filled(144, 0);
+  for (var i = 0; i < 990; i++) {
+    final bit = maxiCodeBitNumbers[i];
+    if (bit >= 0 && symbol.modules[i] != 0) {
+      codewords[bit ~/ 6] |= 1 << (5 - bit % 6);
+    }
+  }
+  final message = [...codewords.sublist(1, 10), ...codewords.sublist(20, 104)];
+  final out = <int>[];
+  var i = message[0] == 33 ? 2 : 0;
+  var set = 0, back = 0, shifted = 0;
+  while (i < message.length) {
+    final symbolValue = maxiCodeSets[set][message[i++]];
+    if (symbolValue < 0xFFF0) {
+      out.add(symbolValue);
+    } else if (symbolValue <= 0xFFF4) {
+      (back, set, shifted) = (set, symbolValue - 0xFFF0, 1);
+      continue;
+    } else if (symbolValue == 0xFFF5 || symbolValue == 0xFFF6) {
+      (back, set, shifted) = (set, 0, symbolValue == 0xFFF5 ? 2 : 3);
+      continue;
+    } else if (symbolValue == 0xFFF7 || symbolValue == 0xFFF8) {
+      (set, shifted) = (symbolValue - 0xFFF7, 0);
+      continue;
+    } else if (symbolValue == 0xFFF9) {
+      shifted = 0;
+      continue;
+    } else if (symbolValue == 0xFFFA) {
+      final lead = message[i];
+      i += lead < 32
+          ? 1
+          : lead < 48
+          ? 2
+          : lead < 56
+          ? 3
+          : 4;
+      continue;
+    } else if (symbolValue == 0xFFFB) {
+      var value = 0;
+      for (var k = 0; k < 5; k++) {
+        value = value << 6 | message[i++];
+      }
+      out.addAll(value.toString().padLeft(9, '0').codeUnits);
+    } else {
+      return out;
+    }
+    if (shifted > 0 && --shifted == 0) set = back;
+  }
+  return out;
+}
