@@ -2,11 +2,11 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:qr_vector_graphics/qr_vector_graphics.dart' show PixelSnap;
 import 'package:vector_graphics/vector_graphics_compat.dart';
 
 import 'maxicode.dart';
 import 'maxicode_drawing.dart';
-import 'pixel_snap.dart';
 
 /// A [BytesLoader] for `VectorGraphic` that draws a [MaxiCode].
 ///

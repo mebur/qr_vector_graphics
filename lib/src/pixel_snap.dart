@@ -2,8 +2,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 /// Paints its child moved by up to half a device pixel, so that the child
-/// starts on a whole device pixel of the screen. Shared by the square and
-/// the MaxiCode widgets; not exported.
+/// starts on a whole device pixel of the screen, unless an ancestor
+/// scales, rotates or skews it. `BarcodeVectorGraphic` uses it, and so
+/// does `qr_vector_graphics_maxicode`; lay the child out so that what
+/// should be crisp falls on whole device pixels from its top left.
 class PixelSnap extends SingleChildRenderObjectWidget {
   const PixelSnap({super.key, required this.devicePixelRatio, super.child});
 

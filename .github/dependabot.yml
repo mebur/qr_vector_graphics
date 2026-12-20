@@ -8,7 +8,7 @@ updates:
       actions:
         patterns: ['*']
   - package-ecosystem: pub
-    directory: /
+    directories: [/, /maxicode]
     schedule:
       interval: weekly
     ignore:
@@ -17,6 +17,10 @@ updates:
       # by hand.
       - dependency-name: barcode
         update-types: ['version-update:semver-minor', 'version-update:semver-major']
+      # maxicode/ uses this package from the repository (path: ../).
+      # Updating it would add an exact version to that path dependency, and
+      # pub get would fail at the next release.
+      - dependency-name: qr_vector_graphics
     groups:
       pub:
         patterns: ['*']

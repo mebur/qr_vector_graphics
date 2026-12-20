@@ -6,12 +6,12 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:qr_vector_graphics/qr_vector_graphics.dart';
-import 'package:qr_vector_graphics/src/maxicode_drawing.dart'
+import 'package:qr_vector_graphics/qr_vector_graphics.dart' show PixelSnap;
+import 'package:qr_vector_graphics_maxicode/qr_vector_graphics_maxicode.dart';
+import 'package:qr_vector_graphics_maxicode/src/maxicode_drawing.dart'
     show maxiCodeOutlines;
-import 'package:qr_vector_graphics/src/eci_charsets.dart';
-import 'package:qr_vector_graphics/src/maxicode_tables.dart';
-import 'package:qr_vector_graphics/src/pixel_snap.dart';
+import 'package:qr_vector_graphics_maxicode/src/eci_charsets.dart';
+import 'package:qr_vector_graphics_maxicode/src/maxicode_tables.dart';
 import 'package:vector_graphics_codec/vector_graphics_codec.dart';
 
 final double _long = 2 / sqrt(3);
