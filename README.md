@@ -162,22 +162,44 @@ same symbol as zint for 173; zxing-cpp decoded all 300, and ZXing 3.5.3
  Decoders read the bytes as ISO 8859-1 unless an
 ECI (Extended Channel Interpretation) says otherwise: `eci: 26` marks them
 as UTF-8, and `structuredCarrier` takes one for its message.
-`MaxiCode.encodeText` takes a `String` and picks the most compact
-character set that holds it: ISO 8859-1 with no ECI; else Windows-1252
-with ECI 23, which adds € – — ‘ ’ “ ” • … ™ Š š Ž ž Œ œ Ÿ and a few more in
-one byte each; else Windows-1250 with ECI 21, for Central European text
-such as Polish, Czech and Hungarian (Ł ą ę ő ű č ř ů); else Windows-1251
-with ECI 22, for Cyrillic text such as Russian, Ukrainian, Bulgarian and
-Serbian; else UTF-8 with ECI 26. `encodeTextSequence` does the same
-over several symbols, and `maxiCodeTextBytes` gives the bytes and ECI for
-a structured carrier message:
+`MaxiCode.encodeText` takes a `String`. Text that ISO 8859-1 holds goes
+in it with no ECI, which every decoder reads; other text goes in
+whichever character set an ECI names takes the fewest codewords, from
+all of them that hold it:
+
+| ECI | Character set | For |
+| --- | --- | --- |
+| 4–13, 15–18 | ISO 8859-2 to -16 | Central European, Baltic, Cyrillic, Arabic, Greek, Hebrew, Turkish, Nordic, Thai, Celtic, Romanian |
+| 21–24 | Windows-1250, -1251, -1252, -1256 | the same, with € – “ ” … ™ |
+| 20 | Shift JIS | Japanese, with one-byte half-width katakana |
+| 28 | Big5 | Traditional Chinese |
+| 29 | GB2312 (read as GB18030) | Simplified Chinese |
+| 30 | EUC-KR | Korean |
+| 25 | UTF-16 | any text, two bytes a character, ASCII too |
+| 26 | UTF-8 | any text |
+
+The legacy two-byte sets are worth their tables: for a Simplified
+Chinese address GB2312 takes 62 codewords where UTF-16 takes 72 and
+UTF-8 does not fit, and for a Korean one EUC-KR takes 76 where UTF-16
+takes 92. When several take as few codewords, Windows-1252, -1250 and
+-1251 come first, then the order above, UTF-8 before UTF-16. The choice
+follows the codewords, not the language: Japanese kana can go in EUC-KR,
+which has them, and Polish in ISO 8859-13; every decoder that knows the
+ECI reads them the same. `encodeTextSequence` does the same over several
+symbols, never splitting a character, and `maxiCodeTextBytes` gives the
+bytes and ECI for a structured carrier message:
 
 ```dart
 MaxiCode.encode(utf8.encode('Malmö–Köpenhamn'), eci: 26)
 MaxiCode.encodeText('Malmö–Köpenhamn') // Windows-1252, ECI 23
-MaxiCode.encodeText('Łódź – Kraków €') // Windows-1250, ECI 21
 MaxiCode.encodeText('Привет – «мир» €') // Windows-1251, ECI 22
+MaxiCode.encodeText('北京市朝阳区') // GB2312, ECI 29
 ```
+
+The tables, in `lib/src/code_pages.g.dart`, are written by
+`tool/generate_code_pages.py` from Python's codecs (148 KB of source).
+Java's codecs agree on every byte of the single-byte sets and GB2312, and
+on all but six of the 36,000 two-byte characters elsewhere.
 
 Data too long for one symbol can go in a structured append sequence of 2
 to 8 symbols that readers join back together. `MaxiCode.encodeSequence`
@@ -220,8 +242,17 @@ module wide and 2/√3 high, with their points up, rows ¾ of that apart, odd
 rows shifted half a module right; the bullseye is 9 modules across, a
 light centre of 2/√3 and five rings of equal width outside it; the quiet
 zone is 1 module. A symbol is 32 × 30.87 modules with its quiet zone.
-Hexagons have slanted sides, so the widget does not snap them to device
-pixels: their edges are antialiased at any size.
+Pointy-top hexagons have no horizontal sides: two vertical ones and four
+slanted ones. The widget snaps what it can: like the square widgets
+(`snapToPixels`, on by default), it makes each module a whole number of
+device pixels wide, rounded down, and starts the modules on a whole
+device pixel of the screen, so the vertical sides fall between pixels.
+The slanted sides and the bullseye stay antialiased. Rendered by Flutter
+at 160, 240 and 300 logical pixels and a device pixel ratio of 2 or 3,
+this left 15–31% fewer grey pixels, and each image still decoded.
+Below 4 device pixels a module snapping gains nothing (a supersampled
+count found as many grey pixels snapped as not), so the symbol then
+fills its box unsnapped.
 
 The placement of the 864 data bits and the five character sets come from
 ZXing 3.5.3's MaxiCode decoder (Apache License 2.0), so the encoder writes
@@ -262,18 +293,16 @@ ZXing's table (4 of 8 and 8 of 8 are), they are PAD and
 `(index - 1) << 3 | (count - 1)`, the layout zint writes and zxing-cpp
 reads.
 
-Text from `encodeText` decoded in zxing-cpp to the same text, with the
-ECI it chose: Latin-1 with none, Windows-1252 with ECI 23 (all 27 of its
-characters outside Latin-1 in one symbol, curly quotes, dashes, € and ™,
-in modes 4 and 5, and a sequence of four), Windows-1250 with ECI 21
-(Polish, Czech and Hungarian sentences, all of its characters that
-Windows-1252 lacks or puts elsewhere over two symbols, mode 5 and a
-sequence of five), Windows-1251 with ECI 22 (Russian, Ukrainian,
-Bulgarian and Serbian sentences, the whole Cyrillic alphabet, all of its
-other characters, mode 5 and a sequence of six), and UTF-8 with ECI 26 for
-Greek, an emoji and text mixing Cyrillic with Polish or German. Its
-Windows-1252, Windows-1250 and Windows-1251 tables were generated from
-Java's and Python's, which agree on every byte.
+Every character of every table, about 37,000 in all, was encoded in its
+character set, in structured append sequences, and decoded by zxing-cpp
+back to the same character. That found four that Python's codecs map but
+decoders read otherwise, which the tables leave out: Shift JIS 0x815F,
+which zxing-cpp reads as a backslash rather than a fullwidth one, and
+three Big5 characters that neither zxing-cpp nor Java has. Text from
+`encodeText` in 21 scripts, from Greek, Hebrew, Arabic, Farsi and Thai to
+Japanese, Chinese and Korean, emoji, and sequences of four to seven
+symbols of Chinese, Japanese, Korean and UTF-16 with emoji, decoded to
+the same text, each symbol on its own to whole characters.
 
 zint draws "Привет – «мир» €" in Windows-1251 the same as `encodeText`,
 locking into set D for the lower-case letters.
@@ -510,17 +539,23 @@ structured append sequence and one in
 mode 6, that zxing-cpp decoded; and three that zint draws identically. It checks the codewords for
 locks into sets C to E (and when a shift each is as short), shifts from
 a locked set, the latch to set A before padding, and 2SHIFTA and
-3SHIFTA; it checks which character set and ECI `encodeText` picks and the bytes
-it writes, for every Windows-1250 and Windows-1251 character, the ECI designator codewords at each size
+3SHIFTA, and reads 300 random mixes of every code set back with a small
+decoder written from the standard; it checks which character set and ECI
+`encodeText` picks and the bytes it writes, a character in each of the
+24 character sets, the four left out, and where characters start in
+UTF-8, UTF-16 and Shift JIS; the ECI designator codewords at each size
 boundary, the structured append marker in each mode and its place before
 an ECI, and that `encodeSequence` splits text into the fewest symbols,
-joins back into the data, and never splits a UTF-8 character; checks the fixed orientation modules,
+joins back into the data, and never splits a UTF-8, UTF-16 or two-byte
+character; checks the fixed orientation modules,
 the capacity of each mode, and which postcodes give mode 2, mode 3 or an
 error; checks, from the decoded drawing, that the winding number is
 1 at the centre and near each corner of every dark hexagon and 0 for
 every light one, and that the bullseye has light and dark rings of the
 right widths, for encoded symbols, every byte and random modules; and
-draws the widget and checks the pixel at every module's centre.
+draws the widget and checks the pixel at every module's centre, and,
+placed at a fractional position, that snapping puts the hexagons'
+vertical sides on pixel edges and leaves fewer grey pixels.
 
 ```sh
 flutter test

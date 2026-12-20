@@ -1,9 +1,12 @@
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:vector_graphics/vector_graphics_compat.dart';
 
 import 'maxicode.dart';
 import 'maxicode_drawing.dart';
+import 'pixel_snap.dart';
 
 /// A [BytesLoader] for `VectorGraphic` that draws a [MaxiCode].
 ///
@@ -60,8 +63,14 @@ class _MaxiCodeKey {
 ///
 /// Give [width] or [height]; the other follows from the symbol's
 /// proportions, 30 + 2 x [quietZone] wide to 28.87 + 2 x [quietZone] high.
-/// Unlike square modules, hexagons are not snapped to device pixels: their
-/// slanted sides are antialiased whatever the size.
+///
+/// Unless an ancestor scales or rotates it, or [snapToPixels] is false,
+/// each module is a whole number of device pixels wide, rounded down, and
+/// the modules start on a whole device pixel of the screen, so the
+/// vertical sides of the hexagons fall between pixels: about a quarter
+/// fewer grey pixels. Their slanted sides and the bullseye are
+/// antialiased at any size. Below 4 device pixels a module, where that
+/// gains nothing, the symbol fills the size it is given.
 class MaxiCodeVectorGraphic extends StatefulWidget {
   const MaxiCodeVectorGraphic(
     this.symbol, {
@@ -73,6 +82,7 @@ class MaxiCodeVectorGraphic extends StatefulWidget {
     this.height,
     this.semanticsLabel,
     this.strategy = RenderingStrategy.picture,
+    this.snapToPixels = true,
   });
 
   final MaxiCode symbol;
@@ -89,6 +99,10 @@ class MaxiCodeVectorGraphic extends StatefulWidget {
   final double? height;
   final String? semanticsLabel;
   final RenderingStrategy strategy;
+
+  /// Whether to make each module a whole number of device pixels wide and
+  /// start the modules on a whole device pixel.
+  final bool snapToPixels;
 
   @override
   State<MaxiCodeVectorGraphic> createState() => _MaxiCodeVectorGraphicState();
@@ -123,12 +137,49 @@ class _MaxiCodeVectorGraphicState extends State<MaxiCodeVectorGraphic> {
         widget.width ??
         (widget.height == null ? columns : widget.height! * columns / rows);
     final height = widget.height ?? width * rows / columns;
-    return createCompatVectorGraphic(
+    Widget graphic(double width, double height) => createCompatVectorGraphic(
       loader: _loader,
       width: width,
       height: height,
       semanticsLabel: widget.semanticsLabel,
       strategy: widget.strategy,
     );
+    if (!widget.snapToPixels) return graphic(width, height);
+
+    final dpr =
+        MediaQuery.maybeDevicePixelRatioOf(context) ??
+        View.of(context).devicePixelRatio;
+    final modulePx = min(width * dpr / columns, height * dpr / rows).floor();
+    if (modulePx < _minSnappedModule) return graphic(width, height);
+
+    // In device pixels. The modules start a quiet zone in, so place the
+    // graphic where that falls on a whole pixel.
+    final zone = widget.quietZone * modulePx;
+    final symbolWidth = modulePx * columns, symbolHeight = modulePx * rows;
+    final left = ((width * dpr - symbolWidth) / 2 + zone).floor() - zone;
+    final top = ((height * dpr - symbolHeight) / 2 + zone).floor() - zone;
+    // With a fractional quiet zone and no room to spare, the whole pixel
+    // can fall just outside the box.
+    if (left < 0 || top < 0) return graphic(width, height);
+    final box = SizedBox(
+      width: width,
+      height: height,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: Padding(
+          padding: EdgeInsets.only(left: left / dpr, top: top / dpr),
+          child: PixelSnap(
+            devicePixelRatio: dpr,
+            child: graphic(symbolWidth / dpr, symbolHeight / dpr),
+          ),
+        ),
+      ),
+    );
+    final light = widget.lightColor;
+    return light == null ? box : ColoredBox(color: light, child: box);
   }
 }
+
+/// The fewest device pixels a module is snapped to: below this, snapping
+/// leaves as many grey pixels as not snapping.
+const int _minSnappedModule = 4;

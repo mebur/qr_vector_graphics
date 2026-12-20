@@ -19,11 +19,13 @@
   initialisation (mode 6), in the fewest codewords (shifts, latches,
   locks into code sets C to E, 2SHIFTA and 3SHIFTA, numeric compaction
   of nine-digit runs), with an optional ECI (`eci: 26` for
-  UTF-8; `MaxiCode.encodeText` picks ISO 8859-1, Windows-1252 with ECI 23,
-  Windows-1250 with ECI 21, Windows-1251 with ECI 22 or UTF-8 for a
-  `String`) and structured append, with `MaxiCode.encodeSequence` splitting
+  UTF-8; `MaxiCode.encodeText` writes a `String` in ISO 8859-1, or in
+  whichever character set an ECI names takes the fewest codewords: ISO
+  8859-2 to -16, Windows-1250 to -1256, Shift JIS, Big5, GB2312, EUC-KR,
+  UTF-16 or UTF-8) and structured append, with `MaxiCode.encodeSequence` splitting
   data over up to 8 symbols; `encodeMaxiCode` draws it as
-  hexagon outlines and a bullseye, and `MaxiCodeVectorGraphic` and
+  hexagon outlines and a bullseye, and `MaxiCodeVectorGraphic`, which
+  snaps the hexagons' vertical sides to device pixels, and
   `MaxiCodeBytesLoader` show it.
 * `BarcodeVectorGraphic`, a widget for any `ModuleGrid`, `QrVectorGraphic`
   for a `QrMatrix`, and `BarcodeBytesLoader`, a `BytesLoader` for
