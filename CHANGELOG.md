@@ -1,10 +1,17 @@
 ## 0.1.0
 
-* `encodeQrVectorGraphics` encodes a `QrMatrix` from qr_gen in the binary
-  format of vector_graphics, with no SVG in between. Each dark area is drawn
+* `ModuleGrid`: a grid of square modules, from a qr_gen `QrMatrix`
+  (`ModuleGrid.qr`), an Aztec code or a Data Matrix encoded with
+  `package:barcode` (`ModuleGrid.aztec`, `ModuleGrid.dataMatrix`), or any
+  modules of your own. Data Matrix stops at 132×132: `package:barcode`
+  encodes 144×144 symbols wrongly.
+* `encodeModuleGrid` encodes a `ModuleGrid` in the binary format of
+  vector_graphics, with no SVG in between; `encodeQrVectorGraphics` does
+  the same for a `QrMatrix`. Each dark area is drawn
   as its outline. Pure Dart, also
   available alone as `package:qr_vector_graphics/qr_vector_graphics_encoder.dart`.
-* `QrVectorGraphic`, a widget, and `QrBytesLoader`, a `BytesLoader` for
+* `BarcodeVectorGraphic`, a widget for any `ModuleGrid`, `QrVectorGraphic`
+  for a `QrMatrix`, and `BarcodeBytesLoader`, a `BytesLoader` for
   `VectorGraphic`. The widget draws a picture each frame by default and
   keeps no bitmap; `strategy: RenderingStrategy.raster` keeps one.
   Modules are snapped to whole device pixels for crisp edges, with the rest

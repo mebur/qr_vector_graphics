@@ -49,6 +49,73 @@ Future<(ByteData, int)> _render(
 int _pixel(ByteData rgba, int width, int x, int y) =>
     rgba.getUint32((y * width + x) * 4);
 
+/// Shows [grid] in a [BarcodeVectorGraphic] at pixel ratio [dpr] and checks
+/// that the widget has the size asked for (with one of [width] and
+/// [height], the other follows the symbol's proportions) and that every
+/// whole device pixel in it is exactly dark or light: each module a whole
+/// number of device pixels, the symbol centred on a whole device pixel, the
+/// margin light.
+Future<void> _expectCrisp(
+  WidgetTester tester,
+  ModuleGrid grid, {
+  required double dpr,
+  double? width,
+  double? height,
+  RenderingStrategy strategy = RenderingStrategy.picture,
+}) async {
+  tester.view.devicePixelRatio = dpr;
+  addTearDown(tester.view.reset);
+  final (rgba, imageWidth) = await _render(
+    tester,
+    BarcodeVectorGraphic(
+      grid,
+      width: width,
+      height: height,
+      strategy: strategy,
+    ),
+    pixelRatio: dpr,
+  );
+  final zone = grid.quietZone;
+  final columns = grid.width + 2 * zone, rows = grid.height + 2 * zone;
+  final boxWidth = width ?? height! * columns / rows;
+  final boxHeight = height ?? width! * rows / columns;
+  expect(imageWidth, (boxWidth * dpr).ceil());
+  expect(
+    tester.getSize(find.byType(BarcodeVectorGraphic)),
+    Size(boxWidth, boxHeight),
+  );
+
+  final module = min(boxWidth * dpr / columns, boxHeight * dpr / rows).floor();
+  expect(module, greaterThanOrEqualTo(1));
+  final left = ((boxWidth * dpr - module * columns) / 2).floor();
+  final top = ((boxHeight * dpr - module * rows) / 2).floor();
+  // A box that is not a whole number of device pixels covers its last
+  // column and row only partly; check the whole pixels.
+  for (var y = 0; y < (boxHeight * dpr).floor(); y++) {
+    for (var x = 0; x < (boxWidth * dpr).floor(); x++) {
+      final c = (x - left) ~/ module - zone, r = (y - top) ~/ module - zone;
+      final dark =
+          x >= left &&
+          y >= top &&
+          r >= 0 &&
+          c >= 0 &&
+          r < grid.height &&
+          c < grid.width &&
+          grid.isDark(r, c);
+      // Light: the quiet zone, the margin and light modules.
+      final expected = dark ? 0x000000FF : 0xFFFFFFFF;
+      final actual = _pixel(rgba, imageWidth, x, y);
+      if (actual != expected) {
+        fail(
+          'Pixel ($x, $y), module ($r, $c) of $grid: '
+          '${actual.toRadixString(16)}, expected '
+          '${expected.toRadixString(16)}',
+        );
+      }
+    }
+  }
+}
+
 void main() {
   final qr = QrEncoder.encode('https://example.com/qr_vector_graphics');
   final side = qr.size + 8;
@@ -119,58 +186,14 @@ void main() {
         'whole device pixels per module at ${width}x${height ?? width}, '
         'pixel ratio $dpr, ${strategy.name}',
         (tester) async {
-          tester.view.devicePixelRatio = dpr;
-          addTearDown(tester.view.reset);
-          final (rgba, imageWidth) = await _render(
+          await _expectCrisp(
             tester,
-            QrVectorGraphic(
-              qr,
-              width: width,
-              height: height,
-              strategy: strategy,
-            ),
-            pixelRatio: dpr,
+            ModuleGrid.qr(qr),
+            dpr: dpr,
+            width: width,
+            height: height,
+            strategy: strategy,
           );
-          final boxWidth = width, boxHeight = height ?? width;
-          // The widget keeps the size it was given.
-          expect(imageWidth, (boxWidth * dpr).ceil());
-          expect(
-            tester.getSize(find.byType(QrVectorGraphic)),
-            Size(boxWidth, boxHeight),
-          );
-
-          final module = (min(boxWidth, boxHeight) * dpr / side).floor();
-          final symbol = module * side;
-          final left = ((boxWidth * dpr - symbol) / 2).floor();
-          final top = ((boxHeight * dpr - symbol) / 2).floor();
-          // A box that is not a whole number of device pixels covers its last
-          // column and row only partly; check the whole pixels.
-          for (var y = 0; y < (boxHeight * dpr).floor(); y++) {
-            for (var x = 0; x < (boxWidth * dpr).floor(); x++) {
-              final c = (x - left) ~/ module, r = (y - top) ~/ module;
-              final inSymbol = x >= left && y >= top && c < side && r < side;
-              final dark =
-                  inSymbol &&
-                  r >= 4 &&
-                  c >= 4 &&
-                  r < qr.size + 4 &&
-                  c < qr.size + 4 &&
-                  qr.isDark(r - 4, c - 4);
-              final expected = !inSymbol
-                  ? 0xFFFFFFFF // the margin has the light colour
-                  : dark
-                  ? 0x000000FF
-                  : 0xFFFFFFFF;
-              final actual = _pixel(rgba, imageWidth, x, y);
-              if (actual != expected) {
-                fail(
-                  'Pixel ($x, $y), module ($r, $c): '
-                  '${actual.toRadixString(16)}, expected '
-                  '${expected.toRadixString(16)}',
-                );
-              }
-            }
-          }
         },
       );
     }
@@ -232,12 +255,37 @@ void main() {
     expect(_pixel(rgba, width, width - 2, width - 2), 0xFFFFFFFF);
   });
 
+  testWidgets('an Aztec code, crisp at pixel ratio 2.625', (tester) async {
+    final random = Random(5);
+    final grid = ModuleGrid.aztec([
+      for (var i = 0; i < 300; i++) random.nextInt(256),
+    ]);
+    await _expectCrisp(tester, grid, dpr: 2.625, width: 240);
+  });
+
+  final random = Random(6);
+  final wide = ModuleGrid(37, 11, [
+    for (var i = 0; i < 37 * 11; i++) random.nextInt(2),
+  ], quietZone: 2);
+  testWidgets('a wide grid given only a width', (tester) async {
+    await _expectCrisp(tester, wide, dpr: 3, width: 250.5);
+  });
+  testWidgets('a wide grid given only a height', (tester) async {
+    await _expectCrisp(tester, wide, dpr: 2, height: 77.7);
+  });
+  testWidgets('a wide grid in a tall box', (tester) async {
+    await _expectCrisp(tester, wide, dpr: 1, width: 200, height: 300);
+  });
+
   test('loaders for the same symbol share a cache key', () {
-    final a = QrBytesLoader(qr);
-    final b = QrBytesLoader(
-      QrEncoder.encode('https://example.com/qr_vector_graphics'),
+    final a = BarcodeBytesLoader(ModuleGrid.qr(qr));
+    final b = BarcodeBytesLoader(
+      ModuleGrid.qr(QrEncoder.encode('https://example.com/qr_vector_graphics')),
     );
-    final c = QrBytesLoader(qr, darkColor: const Color(0xFF00FF00));
+    final c = BarcodeBytesLoader(
+      ModuleGrid.qr(qr),
+      darkColor: const Color(0xFF00FF00),
+    );
     expect(a.cacheKey(null), b.cacheKey(null));
     expect(a.cacheKey(null).hashCode, b.cacheKey(null).hashCode);
     expect(a.cacheKey(null), isNot(c.cacheKey(null)));

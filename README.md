@@ -1,9 +1,11 @@
 # qr_vector_graphics
 
-Draws QR Codes from [qr_gen](https://pub.dev/packages/qr_gen) with
-[vector_graphics](https://pub.dev/packages/vector_graphics). The module grid
-goes straight into vector_graphics' binary format, without building and
-parsing an SVG first.
+Draws two-dimensional barcodes with
+[vector_graphics](https://pub.dev/packages/vector_graphics): QR Codes from
+[qr_gen](https://pub.dev/packages/qr_gen), Aztec codes and Data Matrix
+symbols from [barcode](https://pub.dev/packages/barcode), and any other grid
+of square modules. The module grid goes straight into vector_graphics'
+binary format, without building and parsing an SVG first.
 
 ```dart
 import 'package:qr_vector_graphics/qr_vector_graphics.dart';
@@ -15,9 +17,56 @@ QrVectorGraphic(
 )
 ```
 
-`QrVectorGraphic` takes a quiet zone (default 4 modules, the minimum the
-standard asks for), a dark colour and a light colour; with `lightColor:
-null` the background is transparent. It draws the symbol as a picture each
+Other symbols go through a `ModuleGrid` and `BarcodeVectorGraphic`:
+
+```dart
+BarcodeVectorGraphic(ModuleGrid.aztec(ticketBytes), width: 240)
+BarcodeVectorGraphic(ModuleGrid.dataMatrix(utf8.encode('ABC-123')), width: 120)
+BarcodeVectorGraphic(ModuleGrid(width, height, modules), width: 300)
+```
+
+A `ModuleGrid` is a width, a height, the modules row after row (non-zero is
+dark) and the quiet zone its symbology asks for: 4 modules for
+`ModuleGrid.qr`, none for `ModuleGrid.aztec` (its finder is in the centre),
+1 for `ModuleGrid.dataMatrix`. `QrVectorGraphic(qr)` is
+`BarcodeVectorGraphic(ModuleGrid.qr(qr))`. Grids compare by content, so a
+widget given an equal grid in a rebuild does not encode it again.
+`ModuleGrid.aztec` takes bytes and, like `package:barcode`, uses at least
+33% error correction unless given `minEccPercent`.
+
+`package:barcode`'s Aztec encoder is slow: on an M-series Mac it takes
+3 ms for 100 bytes, 13 ms for 300 and 45 ms for 900, compiled ahead of time
+or not, and a phone is slower. Drawing the grid afterwards takes under
+3 ms. To keep frames from dropping, build the grid in an isolate; a
+`ModuleGrid` is plain data and crosses isolates as it is:
+
+```dart
+final grid = await Isolate.run(() => ModuleGrid.aztec(ticketBytes));
+// then, in build:
+BarcodeVectorGraphic(grid, width: 240)
+```
+
+The Aztec and Data Matrix encoders are not part of `package:barcode`'s
+public API, which only offers drawing operations; this package imports two
+of its source files and pins it to 2.2.x. `ModuleGrid.dataMatrix` refuses
+data that needs the largest Data Matrix size, 144×144 (from about 1,300
+ASCII characters or 650 other bytes): ZXing read every smaller size from
+`package:barcode` 2.2.9, but no 144×144 symbol.
+
+Checked with ZXing 3.5.3's decoder, drawn by the widget at device pixel
+ratios 1, 2, 2.625 and 3 and 240 logical pixels: Aztec codes of 1 to
+1,500 bytes, compact and full, at 23% and 33% error correction, and Data
+Matrix symbols of 1 to 600 bytes, all decoded back to their data. The one
+exception was a 120×120 Data Matrix at ratio 1, where 240 pixels leave a
+single pixel per module. Drawn half a device pixel off the pixel grid
+(by an ancestor's padding), every module edge turned grey and ZXing no
+longer found Aztec codes of 67 modules or more: keep the widget on whole
+device pixels.
+
+The widgets take a quiet zone (by default the grid's own), a dark colour
+and a light colour; with `lightColor: null` the background is transparent.
+Give a width or a height, or both; with one, the other follows from the
+symbol's proportions. It draws the symbol as a picture each
 frame and keeps no bitmap; `strategy: RenderingStrategy.raster` keeps one
 at the size shown instead (see [Memory](#memory)).
 
@@ -33,12 +82,11 @@ fill the widget exactly instead, which also happens when there is less than
 one device pixel per module. Snapping assumes the widget starts on a whole
 device pixel, as it does unless an ancestor places it at a fraction of one.
 
-To use your own
-`VectorGraphic`, pass it a `QrBytesLoader` (it then fills the size you
-give it exactly, with no pixel snapping):
+To use your own `VectorGraphic`, pass it a `BarcodeBytesLoader` (it then
+fills the size you give it exactly, with no pixel snapping):
 
 ```dart
-VectorGraphic(loader: QrBytesLoader(qr), width: 240)
+VectorGraphic(loader: BarcodeBytesLoader(ModuleGrid.qr(qr)), width: 240)
 ```
 
 `VectorGraphic`'s own constructor always uses the raster strategy;
@@ -53,6 +101,7 @@ drawing:
 import 'package:qr_vector_graphics/qr_vector_graphics_encoder.dart';
 
 final Uint8List bytes = encodeQrVectorGraphics(qr, darkColor: 0xFF000000);
+final Uint8List aztec = encodeModuleGrid(ModuleGrid.aztec(ticketBytes));
 ```
 
 ## Why not go through SVG?
@@ -161,13 +210,22 @@ report.
 
 `test/encoder_test.dart` decodes the output with vector_graphics_codec and
 checks that the winding number is 1 at every dark module and 0 everywhere
-else, for every version, error correction level and three masks, for
-random grids from empty to full, and for holes and modules that touch only
-at a corner. `test/widget_test.dart` draws the widget with both rendering
-strategies and checks every module's pixels; that at fractional sizes and
-device pixel ratios every pixel is exactly dark or light, with each module a
-whole number of device pixels and the symbol centred; and that, unsnapped,
+else: for every QR Code version, error correction level and three masks;
+for random square and rectangular grids from empty to full; for Aztec
+codes from 1 to 1,500 bytes, compact and full, after checking each one's
+bullseye and orientation marks; for Data Matrix symbols, after checking
+their finder edges; and for holes and modules that touch only at a corner.
+`test/widget_test.dart` draws the widget with both rendering strategies and
+checks every module's pixels; that at fractional sizes and device pixel
+ratios every pixel is exactly dark or light, with each module a whole
+number of device pixels and the symbol centred, for QR, Aztec and
+rectangular grids given a width, a height or both; and that, unsnapped,
 there are no seams at a fractional scale.
+
+No Dart package decodes Aztec codes or Data Matrix symbols, so the tests
+check their structure, and pin four small symbols, module by module, that
+ZXing 3.5.3 decoded back to their data. Scanning larger symbols drawn by the
+widget was checked once with ZXing, outside the test suite (see above).
 
 ```sh
 flutter test
