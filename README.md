@@ -3,8 +3,9 @@
 Draws two-dimensional barcodes with
 [vector_graphics](https://pub.dev/packages/vector_graphics): QR Codes from
 [qr_gen](https://pub.dev/packages/qr_gen), Aztec codes, Data Matrix and
-PDF417 symbols from [barcode](https://pub.dev/packages/barcode), and any
-other grid of square modules. The module grid goes straight into vector_graphics'
+PDF417 symbols from [barcode](https://pub.dev/packages/barcode), any other
+grid of square modules, and MaxiCode symbols, with hexagonal modules,
+from its own encoder. The module grid goes straight into vector_graphics'
 binary format, without building and parsing an SVG first.
 
 ```dart
@@ -129,6 +130,44 @@ import 'package:qr_vector_graphics/qr_vector_graphics_encoder.dart';
 final Uint8List bytes = encodeQrVectorGraphics(qr, darkColor: 0xFF000000);
 final Uint8List aztec = encodeModuleGrid(ModuleGrid.aztec(ticketBytes));
 ```
+
+## MaxiCode
+
+MaxiCode (ISO/IEC 16023) has 33 rows of hexagonal modules around a
+bullseye, so it is not a `ModuleGrid`; it has its own symbol, encoder and
+widget:
+
+```dart
+MaxiCodeVectorGraphic(MaxiCode.encode(utf8.encode('UL 2026-12-20 #42')), width: 240)
+```
+
+`MaxiCode.encode` writes mode 4 (standard error correction, up to 93
+codewords: 93 upper-case letters, digits and common punctuation, about 46
+other bytes) or `mode: 5` (enhanced error correction, up to 77). It does
+not write modes 2 and 3, the structured carrier messages with a postcode,
+country and service class that parcel carriers use, or numeric
+compaction. `MaxiCode(modules)` takes symbols encoded elsewhere, 33 rows of
+30 modules. `package:barcode` has no MaxiCode encoder, so neither has
+barcode_widget, and there is nothing of theirs to compare with.
+
+`encodeMaxiCode` draws the dark hexagons as the outlines of the dark areas,
+like the square modules, so neighbouring hexagons have no edge between
+them, and the bullseye as three rings. Sizes follow zint: hexagons 1
+module wide and 2/√3 high, with their points up, rows ¾ of that apart, odd
+rows shifted half a module right; the bullseye is 9 modules across, a
+light centre of 2/√3 and five rings of equal width outside it; the quiet
+zone is 1 module. A symbol is 32 × 30.87 modules with its quiet zone.
+Hexagons have slanted sides, so the widget does not snap them to device
+pixels: their edges are antialiased at any size.
+
+The placement of the 864 data bits and the five character sets come from
+ZXing 3.5.3's MaxiCode decoder (Apache License 2.0), so the encoder writes
+what that decoder reads. ZXing's MaxiCode reader, which takes the image to
+hold the symbol alone (`PURE_BARCODE`), decoded every symbol back to its
+data: 48 encoded symbols in modes 4 and 5, from empty to full and covering
+every byte from 0 to 255, and 24 drawn by the widget, 120 and 240 logical
+pixels wide at device pixel ratios 1, 2, 2.625 and 3, placed at a
+fractional offset. No real scanner was tried.
 
 ## Why not go through SVG?
 
@@ -341,6 +380,14 @@ small symbols, module by module, that ZXing 3.5.3 (Java) decoded back to
 their data (the two PDF417 ones have 7 and 8 rows, so their row indicators
 are rewritten). Larger symbols drawn by the widget were decoded once with
 ZXing, outside the test suite (see above).
+
+`test/maxicode_test.dart` pins two MaxiCode symbols, in modes 4 and 5,
+that ZXing decoded; checks the fixed orientation modules and the capacity
+of each mode; checks, from the decoded drawing, that the winding number is
+1 at the centre and near each corner of every dark hexagon and 0 for
+every light one, and that the bullseye has light and dark rings of the
+right widths, for encoded symbols, every byte and random modules; and
+draws the widget and checks the pixel at every module's centre.
 
 ```sh
 flutter test

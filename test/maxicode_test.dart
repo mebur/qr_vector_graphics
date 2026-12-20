@@ -1,0 +1,415 @@
+import 'dart:math';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:qr_vector_graphics/qr_vector_graphics.dart';
+import 'package:qr_vector_graphics/src/maxicode_drawing.dart'
+    show maxiCodeOutlines;
+import 'package:qr_vector_graphics/src/maxicode_tables.dart';
+import 'package:vector_graphics_codec/vector_graphics_codec.dart';
+
+final double _long = 2 / sqrt(3);
+
+/// The centre of the module in [row], [column], in drawing units without
+/// the quiet zone.
+(double, double) _centre(int row, int column) =>
+    (column + 0.5 + (row & 1) * 0.5, _long / 2 + row * 0.75 * _long);
+
+/// Records the polygons of every path in a drawing, with cubic curves
+/// flattened into 32 segments.
+class _Polygons extends VectorGraphicsCodecListener {
+  final paths = <int, List<List<(double, double)>>>{};
+  final drawn = <int>[];
+  List<List<(double, double)>>? _path;
+  double? width, height;
+
+  @override
+  void onSize(double width, double height) {
+    this.width = width;
+    this.height = height;
+  }
+
+  @override
+  void onPathStart(int id, int fillType) => paths[id] = _path = [];
+
+  @override
+  void onPathMoveTo(double x, double y) => _path!.add([(x, y)]);
+
+  @override
+  void onPathLineTo(double x, double y) => _path!.last.add((x, y));
+
+  @override
+  void onPathCubicTo(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double x3,
+    double y3,
+  ) {
+    final (x0, y0) = _path!.last.last;
+    for (var i = 1; i <= 32; i++) {
+      final t = i / 32, u = 1 - t;
+      _path!.last.add((
+        u * u * u * x0 +
+            3 * u * u * t * x1 +
+            3 * u * t * t * x2 +
+            t * t * t * x3,
+        u * u * u * y0 +
+            3 * u * u * t * y1 +
+            3 * u * t * t * y2 +
+            t * t * t * y3,
+      ));
+    }
+  }
+
+  @override
+  void onPathClose() {}
+
+  @override
+  void onPathFinished() => _path = null;
+
+  @override
+  void onDrawPath(int pathId, int? paintId, int? patternId) =>
+      drawn.add(pathId);
+
+  @override
+  void noSuchMethod(Invocation invocation) {}
+}
+
+/// The winding number of [polygons] around (x, y).
+int _winding(List<List<(double, double)>> polygons, double x, double y) {
+  var winding = 0;
+  for (final polygon in polygons) {
+    for (var i = 0; i < polygon.length; i++) {
+      final (x0, y0) = polygon[i];
+      final (x1, y1) = polygon[(i + 1) % polygon.length];
+      if (y0 <= y &&
+          y1 > y &&
+          (x1 - x0) * (y - y0) - (x - x0) * (y1 - y0) > 0) {
+        winding++;
+      } else if (y1 <= y &&
+          y0 > y &&
+          (x1 - x0) * (y - y0) - (x - x0) * (y1 - y0) < 0) {
+        winding--;
+      }
+    }
+  }
+  return winding;
+}
+
+/// Checks that the dark path of [bytes] covers exactly [symbol]'s dark
+/// modules (at their centres and near each corner) and the bullseye rings.
+void _expectDraws(Uint8List bytes, MaxiCode symbol, {double quietZone = 1}) {
+  final drawing = _Polygons();
+  const VectorGraphicsCodec().decode(ByteData.sublistView(bytes), drawing);
+  expect(drawing.width, closeTo(30 + 2 * quietZone, 1e-5));
+  expect(drawing.height, closeTo(maxiCodeHeight + 2 * quietZone, 1e-5));
+  final dark = drawing.paths[drawing.drawn.last]!;
+  for (var r = 0; r < MaxiCode.rows; r++) {
+    for (var c = 0; c < MaxiCode.columns; c++) {
+      if (maxiCodeBitNumbers[r * 30 + c] == noModule) continue;
+      final (cx, cy) = _centre(r, c);
+      final expected = symbol.isDark(r, c) ? 1 : 0;
+      // The centre, and 0.45 of the way to each corner.
+      for (final (dx, dy) in [
+        (0.0, 0.0),
+        (0.0, -_long / 2),
+        (0.5, -_long / 4),
+        (0.5, _long / 4),
+        (0.0, _long / 2),
+        (-0.5, _long / 4),
+        (-0.5, -_long / 4),
+      ]) {
+        final x = quietZone + cx + 0.9 * dx, y = quietZone + cy + 0.9 * dy;
+        if (_winding(dark, x, y) != expected) {
+          fail('Row $r, column $c at ($dx, $dy): not $expected');
+        }
+      }
+    }
+  }
+  // Along a ray from the bullseye centre: light, then dark and light
+  // rings of equal width out to a diameter of 9.
+  final (bx, by) = _centre(16, 14);
+  final step = (9 - _long) / 5;
+  for (var band = -1; band < 5; band++) {
+    for (final (fraction, angle) in [(0.1, 0.3), (0.5, 1.9), (0.9, 3.5)]) {
+      final radius = band < 0
+          ? _long / 2 * fraction
+          : (_long + (band + fraction) * step) / 2;
+      final x = quietZone + bx + radius * cos(angle);
+      final y = quietZone + by + radius * sin(angle);
+      expect(_winding(dark, x, y), band.isEven ? 1 : 0, reason: 'band $band');
+    }
+  }
+  // Just outside the bullseye: light.
+  expect(_winding(dark, quietZone + bx + 4.6, quietZone + by), 0);
+}
+
+MaxiCode _pinned(List<String> rows) => MaxiCode([
+  for (final row in rows)
+    for (final module in row.split('')) module == '#' ? 1 : 0,
+]);
+
+final _key = GlobalKey();
+
+void main() {
+  test('symbols ZXing 3.5.3 decoded back to their data', () {
+    // Drawn, and decoded by ZXing's MaxiCodeReader with PURE_BARCODE.
+    expect(MaxiCode.encode('UL 2026-12-20 #42'.codeUnits), _pinned(_textMode4));
+    expect(
+      MaxiCode.encode([0, 1, 127, 128, 200, 255], mode: 5),
+      _pinned(_binaryMode5),
+    );
+  });
+
+  test('fixed modules and capacity', () {
+    final random = Random(3);
+    for (final mode in [4, 5]) {
+      final capacity = mode == 4 ? 93 : 77;
+      const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ';
+      for (final length in [0, 1, 20, capacity]) {
+        final data = [
+          for (var i = 0; i < length; i++)
+            upper.codeUnitAt(random.nextInt(upper.length)),
+        ];
+        final symbol = MaxiCode.encode(data, mode: mode);
+        for (var i = 0; i < 990; i++) {
+          final bit = maxiCodeBitNumbers[i];
+          if (bit == fixedDark) expect(symbol.modules[i], 1);
+          if (bit == fixedLight || bit == noModule) {
+            expect(symbol.modules[i], 0);
+          }
+        }
+        _expectDraws(encodeMaxiCode(symbol), symbol);
+      }
+      expect(
+        () => MaxiCode.encode(List.filled(capacity + 1, 65), mode: mode),
+        throwsArgumentError,
+      );
+    }
+    // Lower case latches to set B; other bytes take a shift each.
+    expect(() => MaxiCode.encode(List.filled(93, 97)), throwsArgumentError);
+    MaxiCode.encode(List.filled(92, 97));
+    MaxiCode.encode(List.filled(46, 200));
+    expect(() => MaxiCode.encode(List.filled(47, 200)), throwsArgumentError);
+  });
+
+  test('every byte', () {
+    for (var start = 0; start < 256; start += 40) {
+      final data = [for (var b = start; b < min(256, start + 40); b++) b];
+      _expectDraws(
+        encodeMaxiCode(MaxiCode.encode(data)),
+        MaxiCode.encode(data),
+      );
+    }
+  });
+
+  test('random modules', () {
+    final random = Random(4);
+    for (var n = 0; n < 20; n++) {
+      final fill = random.nextDouble();
+      final symbol = MaxiCode([
+        for (var i = 0; i < 990; i++)
+          maxiCodeBitNumbers[i] != noModule && random.nextDouble() < fill
+              ? 1
+              : 0,
+      ]);
+      _expectDraws(
+        encodeMaxiCode(symbol, quietZone: n % 3.0),
+        symbol,
+        quietZone: n % 3.0,
+      );
+    }
+    final all = MaxiCode([
+      for (var i = 0; i < 990; i++) maxiCodeBitNumbers[i] == noModule ? 0 : 1,
+    ]);
+    _expectDraws(encodeMaxiCode(all), all);
+    // Every module dark: one outer outline and the bullseye hole.
+    expect(maxiCodeOutlines(all), hasLength(2));
+  });
+
+  test('arguments', () {
+    expect(() => MaxiCode.encode([1], mode: 3), throwsArgumentError);
+    expect(() => MaxiCode.encode([256]), throwsArgumentError);
+    expect(() => MaxiCode(List.filled(989, 0)), throwsArgumentError);
+    // Row 1, column 29 does not exist.
+    expect(
+      () => MaxiCode([for (var i = 0; i < 990; i++) i == 59 ? 1 : 0]),
+      throwsArgumentError,
+    );
+    expect(MaxiCode(List.filled(990, 0)).modules, everyElement(0));
+    expect(() => MaxiCode.encode([65]).modules[0] = 1, throwsUnsupportedError);
+    expect(
+      () => encodeMaxiCode(_pinned(_textMode4), quietZone: -1),
+      throwsRangeError,
+    );
+    expect(
+      () => encodeMaxiCode(_pinned(_textMode4), darkColor: -1),
+      throwsArgumentError,
+    );
+  });
+
+  testWidgets('draws every module where it belongs', (tester) async {
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final symbol = MaxiCode.encode('Hello, MaxiCode! 0123456789'.codeUnits);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: RepaintBoundary(
+            key: _key,
+            child: MaxiCodeVectorGraphic(symbol, width: 160),
+          ),
+        ),
+      ),
+    );
+    expect(
+      tester.getSize(find.byType(MaxiCodeVectorGraphic)).height,
+      closeTo(160 * (maxiCodeHeight + 2) / 32, 1e-9),
+    );
+    final rgba = await tester.runAsync(() async {
+      final boundary =
+          _key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final image = await boundary.toImage(pixelRatio: 3);
+      return (
+        image.width,
+        (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!,
+      );
+    });
+    final (width, bytes) = rgba!;
+    const scale = 480 / 32;
+    for (var r = 0; r < MaxiCode.rows; r++) {
+      for (var c = 0; c < MaxiCode.columns; c++) {
+        if (maxiCodeBitNumbers[r * 30 + c] == noModule) continue;
+        final (cx, cy) = _centre(r, c);
+        final px = ((cx + 1) * scale).floor(), py = ((cy + 1) * scale).floor();
+        final red = bytes.getUint8((py * width + px) * 4);
+        expect(red, symbol.isDark(r, c) ? 0 : 255, reason: 'row $r, column $c');
+      }
+    }
+  });
+
+  testWidgets('redraws when the symbol changes', (tester) async {
+    Future<List<int>> render(MaxiCode symbol) async {
+      await tester.pumpWidget(
+        Align(
+          alignment: Alignment.topLeft,
+          child: RepaintBoundary(
+            key: _key,
+            child: MaxiCodeVectorGraphic(symbol, width: 64),
+          ),
+        ),
+      );
+      return (await tester.runAsync(() async {
+        final boundary =
+            _key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        final image = await boundary.toImage();
+        return (await image.toByteData())!.buffer.asUint8List().toList();
+      }))!;
+    }
+
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final a = MaxiCode.encode([65]), b = MaxiCode.encode([66]);
+    final first = await render(a);
+    expect(await render(b), isNot(first));
+    expect(await render(MaxiCode.encode([65])), first);
+  });
+
+  test('loaders and symbols compare by content', () {
+    final a = MaxiCode.encode([65]), b = MaxiCode.encode([66]);
+    expect(a, MaxiCode.encode([65]));
+    expect(a.hashCode, MaxiCode.encode([65]).hashCode);
+    expect(a, isNot(b));
+    expect(
+      MaxiCodeBytesLoader(a).cacheKey(null),
+      MaxiCodeBytesLoader(MaxiCode.encode([65])).cacheKey(null),
+    );
+    expect(
+      MaxiCodeBytesLoader(a).cacheKey(null),
+      isNot(MaxiCodeBytesLoader(b).cacheKey(null)),
+    );
+    expect(
+      MaxiCodeBytesLoader(a).cacheKey(null),
+      isNot(MaxiCodeBytesLoader(a, quietZone: 2).cacheKey(null)),
+    );
+  });
+}
+
+const _textMode4 = [
+  '##.#####.#.#####.#.#.#.#.#.###',
+  '..##........#...............#.',
+  '.##..#....##...##.#.#.#.#.#.##',
+  '.#.#.#.#.#.#.#.#.#.#.#.#.#.##.',
+  '............................##',
+  '#.#.#.#.#.#.#.#.#.#.#.#.#.#.#.',
+  '.#.#.#.#.#.#.#.#.#.#.#.#.#.###',
+  '..............................',
+  '#.#.#.#.#.#.#.#.#.#.#.#.#.#.##',
+  '.#.#.#.#####..##...##..#.#.#..',
+  '........######..#..###......##',
+  '#.#.#.#............#..#.#.#...',
+  '.#.#.#.###...........#.#.#.###',
+  '......#.............##........',
+  '#.#.#.#.#...........#.#.#.#...',
+  '.#.#.####...........#..#.#.#..',
+  '........#...........#........#',
+  '#.#.#.###...........###.#.#...',
+  '.#.#.###............##.#.#.#..',
+  '........##........#.##........',
+  '#.#.#.#.#.........#..##.#.#.##',
+  '.#.#.#.#..........#..#.#.#.#..',
+  '........###.#...##..#.......##',
+  '#.#.#.#...#.#.##.#..###.#.#...',
+  '.#.#.#.#.#.#.#.#.#.###.......#',
+  '......................###.###.',
+  '#.#.#.#.#.#.#.#.#.#...####.#.#',
+  '.#.#.#.....#.##..#.#####....#.',
+  '.#...#....#...###.##.#...##...',
+  '....####....##..##.#.#..#..#..',
+  '.#.#.##.###..#...#...#####....',
+  '..#.#.#..##..#...###....#..##.',
+  '...##.###.#.#.#.......##..#.##',
+];
+
+const _binaryMode5 = [
+  '..##.#.#.#.#.#.#.#.#.#.#.#.###',
+  '.####.......................#.',
+  '..#...#.#.#.#.#.#.#.#.#.#.#.##',
+  '.#.#.#.#.#.#.#.#.#.#.#.#.#.##.',
+  '.............................#',
+  '#.#.#.#.#.#.#.#.#.#.#.#.#.#.#.',
+  '.#.#.#.#.#.#.#.#.#.#.#.#.#.#..',
+  '..............................',
+  '#.#.#.#.#.#.#.#.#.#.#.#.#.#..#',
+  '.#.#.#.#..##...#..####.#.#.##.',
+  '........#..#..#.#..#.........#',
+  '#.#.#.#..#......#...###.#.#...',
+  '.#.#.#.###........##...#.#.###',
+  '.......###........##.#......#.',
+  '#.#.#..#............#.#.#.#...',
+  '.#.#.####..............#.#.#..',
+  '......#.#...........#.......#.',
+  '#.#.#...#...........###.#.#...',
+  '.#.#.###............##.#.#.##.',
+  '........#...........#.........',
+  '#.#.#..#.#........###.#.#.#.##',
+  '###.#.##.##......#..#....#.#..',
+  '#..#....###.####.###.........#',
+  '..#.#.##..#.##...#.#..##.##...',
+  '##.#.......##..###..###.###...',
+  '##.######.#..#.###..#..#.#.##.',
+  '..######.#.##....#...##....#.#',
+  '.#..##..#.###.##..#..######.#.',
+  '...#.########.###.#.##.####...',
+  '##.....#########.#########....',
+  '#######....##..###.#.#..#####.',
+  '##.#..#.....###..##.####.##.#.',
+  '#.#....###.###.#....##.##..#..',
+];

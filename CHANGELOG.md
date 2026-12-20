@@ -13,6 +13,10 @@
   the same for a `QrMatrix`. Each dark area is drawn
   as its outline. Pure Dart, also
   available alone as `package:qr_vector_graphics/qr_vector_graphics_encoder.dart`.
+* `MaxiCode`, a MaxiCode symbol of hexagonal modules, with an encoder
+  for modes 4 and 5 (`MaxiCode.encode`); `encodeMaxiCode` draws it as
+  hexagon outlines and a bullseye, and `MaxiCodeVectorGraphic` and
+  `MaxiCodeBytesLoader` show it.
 * `BarcodeVectorGraphic`, a widget for any `ModuleGrid`, `QrVectorGraphic`
   for a `QrMatrix`, and `BarcodeBytesLoader`, a `BytesLoader` for
   `VectorGraphic`. The widget draws a picture each frame by default and
