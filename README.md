@@ -179,6 +179,42 @@ two rather than read them as device times):
   an embedded image and an error builder. `QrVectorGraphic` draws square
   modules, with colours, a quiet zone and a rendering strategy.
 
+## Compared with barcode_widget for Aztec codes
+
+[barcode_widget](https://pub.dev/packages/barcode_widget) 2.0.5 draws
+`package:barcode` symbols too, so for the same data both widgets show the
+same Aztec code; they differ in how and when they draw it
+(`tool/aztec_compare_test.dart`; random data at 240 logical pixels behind
+20 logical pixels of padding; medians from `flutter test`, a debug VM with
+a software renderer, so compare the two rather than read them as device
+times):
+
+| Data, pixel ratio | Widget | Grey pixels | New symbol | Repaint | ZXing 3.5.3 |
+|---|---|---|---|---|---|
+| 300 bytes, 3 | BarcodeVectorGraphic | 0 | 13 ms (3.1 ms with the grid built elsewhere) | 0.54 ms | decodes |
+| | BarcodeWidget | 56,798 | 12 ms | 11.1 ms | decodes |
+| 900 bytes, 3 | BarcodeVectorGraphic | 0 | 48 ms (5.2 ms with the grid built elsewhere) | 0.51 ms | decodes |
+| | BarcodeWidget | 95,086 | 45 ms | 45.2 ms | not found |
+| 300 bytes, 2.625 | BarcodeVectorGraphic | 0 | 16 ms (3.5 ms) | 0.68 ms | decodes |
+| | BarcodeWidget | 49,719 | 13 ms | 12.3 ms | decodes |
+| 900 bytes, 2.625 | BarcodeVectorGraphic | 0 | 41 ms (5.5 ms) | 0.62 ms | decodes |
+| | BarcodeWidget | 83,884 | 38 ms | 37.3 ms | not found |
+
+* `BarcodeWidget` encodes the symbol in `paint`, so every repaint costs as
+  much as a new symbol: anything that repaints it, such as an animation in
+  the same layer, runs the Aztec encoder again. `BarcodeVectorGraphic`
+  draws its picture again.
+* Encoding dominates a new symbol for both. Only `BarcodeVectorGraphic`
+  takes a grid built in an isolate, leaving 3–6 ms on the UI thread.
+* `BarcodeWidget` draws rectangles at the fractional module size that
+  fits its box (6.6 device pixels for 900 bytes at a ratio of 3), so
+  modules are alternately 6 and 7 pixels wide; it turns antialiasing off,
+  but in `flutter test` its edges still came out grey. Whether a phone's
+  renderer honours that was not checked.
+* ZXing read the screen images directly, a stricter test than a camera
+  pointed at a phone, but it could not find either 900-byte symbol from
+  `BarcodeWidget`.
+
 ## Memory
 
 Peak memory of one encode, in a compiled process, beyond one that only

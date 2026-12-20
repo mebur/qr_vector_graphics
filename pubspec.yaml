@@ -20,6 +20,7 @@ dependencies:
   vector_graphics_codec: ^1.1.0
 
 dev_dependencies:
+  barcode_widget: ^2.0.5
   flutter_lints: ^6.0.0
   flutter_svg: ^2.6.0
   flutter_test:
