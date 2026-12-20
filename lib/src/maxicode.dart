@@ -138,7 +138,7 @@ final class MaxiCode {
     }
     final capacity = mode == 5 ? 77 : 93;
     final designator = eci == null ? 0 : _eciDesignator(eci).length;
-    if (designator + _encodeText(data).length <= capacity) {
+    if (designator + _encodeText(data).codewords.length <= capacity) {
       return [MaxiCode.encode(data, mode: mode, eci: eci)];
     }
     final room = capacity - designator - 2;
@@ -157,7 +157,7 @@ final class MaxiCode {
       // the longest that could fit down.
       var end = min(data.length, start + 2 * room);
       while (end > start &&
-          (_encodeText(data.sublist(start, end)).length > room ||
+          (_encodeText(data.sublist(start, end)).codewords.length > room ||
               eci == 26 && end < data.length && data[end] & 0xC0 == 0x80)) {
         end--;
       }
@@ -298,10 +298,11 @@ final class MaxiCode {
     int? eci,
     StructuredAppend? append,
   ) {
+    final text = _encodeText(data);
     final message = [
       if (append != null) ..._structuredAppend(append),
       if (eci != null) ..._eciDesignator(eci),
-      ..._encodeText(data),
+      ...text.codewords,
     ];
     if (message.length > capacity) {
       throw ArgumentError.value(
@@ -310,8 +311,11 @@ final class MaxiCode {
         'Needs ${message.length} codewords; $what holds $capacity',
       );
     }
-    // Pad in whichever set the message ends in: PAD is codeword 33 in
-    // both A and B.
+    // PAD is codeword 33 in both A and B, but not in C or D: from those,
+    // latch to A first.
+    if (message.length < capacity && text.set > _setB) {
+      message.add(_code(text.set, _latchA)!);
+    }
     while (message.length < capacity) {
       message.add(_pad);
     }
@@ -410,8 +414,7 @@ List<int> _eciDesignator(int eci) {
   ];
 }
 
-const int _pad = 33, _shiftBFromA = 59, _latchBFromA = 63;
-const int _shiftAFromB = 59, _latchAFromB = 63;
+const int _pad = 33;
 
 /// The first 0xFFF0 and above in [maxiCodeSets] are control symbols.
 const int _control = 0xFFF0;
@@ -437,58 +440,102 @@ int? _in(int set, int byte) {
   return null;
 }
 
-/// Encodes [data] as codewords of sets A and B, shifting to C, D or E for
-/// one character at a time, and to the other of A and B for a single
-/// character; each run of nine digits takes six codewords instead of nine.
-List<int> _encodeText(List<int> data) {
+/// Encodes [data] in the fewest codewords, and says which set the last of
+/// them leaves the decoder in (0 to 4 for A to E). Each character is
+/// written in the set the decoder is in; after a shift to another set for
+/// one character; after a 2SHIFTA or 3SHIFTA from B for two or three set
+/// A characters; after a latch to A or B; or after a lock into C, D or E
+/// (a shift to the set, then its LOCK codeword). Each run of nine digits
+/// can take six codewords, NS and a 30-bit number, in any set.
+({List<int> codewords, int set}) _encodeText(List<int> data) {
   for (final byte in data) {
     if (byte < 0 || byte > 255) {
       throw ArgumentError.value(byte, 'data', 'Not a byte');
     }
   }
+  final n = data.length;
+  // cost[i][set] and steps[i][set]: the length and first step of the
+  // shortest way to write data[i..] with the decoder in set, worked out
+  // from the end.
+  final cost = List.generate(n + 1, (_) => List.filled(5, 0));
+  final steps = List.generate(n + 1, (_) => List<_Step?>.filled(5, null));
+  for (var i = n - 1; i >= 0; i--) {
+    for (var set = 0; set < 5; set++) {
+      _Step? best;
+      var bestCost = 0;
+      void consider(List<int> codewords, int length, int next) {
+        final total = codewords.length + cost[i + length][next];
+        if (best == null || total < bestCost) {
+          best = (codewords: codewords, length: length, next: next);
+          bestCost = total;
+        }
+      }
+
+      if (i + 9 <= n && data.sublist(i, i + 9).every(_isDigit)) {
+        final value = int.parse(String.fromCharCodes(data.sublist(i, i + 9)));
+        consider(
+          [
+            _numericShift,
+            for (var shift = 24; shift >= 0; shift -= 6) (value >> shift) & 63,
+          ],
+          9,
+          set,
+        );
+      }
+      final byte = data[i];
+      if (_in(set, byte) case final here?) consider([here], 1, set);
+      for (var to = 0; to < 5; to++) {
+        final there = _in(to, byte);
+        if (to == set || there == null) continue;
+        if (_code(set, _shiftA + to) case final shift?) {
+          consider([shift, there], 1, set);
+        }
+        if (to < 2) {
+          if (_code(set, to == _setA ? _latchA : _latchB) case final latch?) {
+            consider([latch, there], 1, to);
+          }
+        } else if (_code(set, _shiftA + to) case final shift?) {
+          consider([shift, _code(to, _lock)!, there], 1, to);
+        }
+      }
+      if (set == _setB) {
+        for (final (count, symbol) in [(2, _twoShiftA), (3, _threeShiftA)]) {
+          if (i + count > n) break;
+          final run = [
+            for (var k = i; k < i + count; k++) ?_in(_setA, data[k]),
+          ];
+          if (run.length == count) {
+            consider([_code(_setB, symbol)!, ...run], count, set);
+          }
+        }
+      }
+      cost[i][set] = bestCost;
+      steps[i][set] = best;
+    }
+  }
   final out = <int>[];
   var set = _setA;
-  for (var i = 0; i < data.length; i++) {
-    // Nine digits in a row: NS and five codewords holding them as a
-    // 30-bit number, in any set.
-    if (i + 9 <= data.length && data.sublist(i, i + 9).every(_isDigit)) {
-      final value = int.parse(String.fromCharCodes(data.sublist(i, i + 9)));
-      out.add(_numericShift);
-      for (var shift = 24; shift >= 0; shift -= 6) {
-        out.add((value >> shift) & 63);
-      }
-      i += 8;
-      continue;
-    }
-    final byte = data[i];
-    final here = _in(set, byte);
-    if (here != null) {
-      out.add(here);
-      continue;
-    }
-    final other = set == _setA ? _setB : _setA;
-    final there = _in(other, byte);
-    if (there != null) {
-      final next = i + 1 < data.length ? data[i + 1] : null;
-      final stay = next != null && _in(other, next) != null;
-      if (stay) {
-        out.add(set == _setA ? _latchBFromA : _latchAFromB);
-        set = other;
-      } else {
-        out.add(set == _setA ? _shiftBFromA : _shiftAFromB);
-      }
-      out.add(there);
-      continue;
-    }
-    // Only in C, D or E: shift for one character. In A and B the shifts
-    // to C, D and E are codewords 60, 61 and 62.
-    final place = _places[byte].first;
-    out
-      ..add(60 + place ~/ 64 - 2)
-      ..add(place % 64);
+  for (var i = 0; i < n;) {
+    final step = steps[i][set]!;
+    out.addAll(step.codewords);
+    i += step.length;
+    set = step.next;
   }
-  return out;
+  return (codewords: out, set: set);
 }
+
+/// A step of [_encodeText]: [codewords] write [length] bytes and leave the
+/// decoder in set [next].
+typedef _Step = ({List<int> codewords, int length, int next});
+
+/// The codeword in [set] for control [symbol], or null.
+int? _code(int set, int symbol) {
+  final codeword = maxiCodeSets[set].indexOf(symbol);
+  return codeword < 0 ? null : codeword;
+}
+
+const int _shiftA = 0xFFF0, _twoShiftA = 0xFFF5, _threeShiftA = 0xFFF6;
+const int _latchA = 0xFFF7, _latchB = 0xFFF8, _lock = 0xFFF9;
 
 /// Powers of a in GF(64) with the polynomial x^6 + x + 1, and their
 /// logarithms.

@@ -16,8 +16,9 @@
 * `MaxiCode`, a MaxiCode symbol of hexagonal modules, with an encoder
   for modes 4 and 5 (`MaxiCode.encode`) and for the structured carrier
   messages of modes 2 and 3 (`MaxiCode.structuredCarrier`) and for reader
-  initialisation (mode 6), with numeric
-  compaction of nine-digit runs an optional ECI (`eci: 26` for
+  initialisation (mode 6), in the fewest codewords (shifts, latches,
+  locks into code sets C to E, 2SHIFTA and 3SHIFTA, numeric compaction
+  of nine-digit runs), with an optional ECI (`eci: 26` for
   UTF-8; `MaxiCode.encodeText` picks ISO 8859-1, Windows-1252 with ECI 23,
   Windows-1250 with ECI 21, Windows-1251 with ECI 22 or UTF-8 for a
   `String`) and structured append, with `MaxiCode.encodeSequence` splitting
