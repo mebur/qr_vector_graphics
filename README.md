@@ -203,7 +203,9 @@ two rather than read them as device times):
 [barcode_widget](https://pub.dev/packages/barcode_widget) 2.0.5 draws
 `package:barcode` symbols too, so for the same data both widgets show the
 same Aztec code, Data Matrix or PDF417 symbol (apart from the PDF417 row
-indicators this package corrects); they differ in how and when they draw
+indicators this package corrects). For QR Codes, `package:barcode` uses
+`package:qr` and this package qr_gen; at error correction level M both
+chose versions 13 and 24 for the 300 and 900 characters here. They differ in how and when they draw
 it (`tool/barcode_widget_compare_test.dart`; random data 240 logical
 pixels wide behind 20 logical pixels of padding; medians from `flutter test`, a
 debug VM with a software renderer, so compare the two rather than read
@@ -236,14 +238,24 @@ the grid built in an isolate):
 | | BarcodeWidget | 33,704 | 2.6 ms | 2.3 ms | decodes |
 | PDF417 375×43 rows, 900 bytes, 2.625 | BarcodeVectorGraphic | 0 | 8.2 ms (5.3 ms) | 0.48 ms | decodes |
 | | BarcodeWidget | 52,910 | 5.7 ms | 5.0 ms | checksum error |
+| QR Code version 13, 300 ASCII characters, 3 | BarcodeVectorGraphic | 0 | 5.4 ms (2.4 ms) | 0.30 ms | decodes |
+| | BarcodeWidget | 57,854 | 11.6 ms | 11.1 ms | decodes |
+| QR Code version 24, 900 ASCII characters, 3 | BarcodeVectorGraphic | 0 | 12.8 ms (4.4 ms) | 0.28 ms | decodes |
+| | BarcodeWidget | 95,238 | 31.3 ms | 31.0 ms | decodes |
+| QR Code version 13, 300 ASCII characters, 2.625 | BarcodeVectorGraphic | 0 | 6.2 ms (2.5 ms) | 0.44 ms | decodes |
+| | BarcodeWidget | 53,674 | 9.7 ms | 11.1 ms | decodes |
+| QR Code version 24, 900 ASCII characters, 2.625 | BarcodeVectorGraphic | 0 | 13.0 ms (4.4 ms) | 0.37 ms | decodes |
+| | BarcodeWidget | 83,733 | 31.7 ms | 31.2 ms | format error |
 
 * `BarcodeWidget` encodes the symbol in `paint`, so every repaint costs as
   much as a new symbol: anything that repaints it, such as an animation in
   the same layer, runs the encoder again. `BarcodeVectorGraphic` draws its
   picture again, in about half a millisecond whatever the symbol.
-* For a new symbol on the UI thread, `BarcodeWidget` is 1–3 ms faster:
-  `BarcodeVectorGraphic` also encodes the picture and has vector_graphics
-  decode it. Only `BarcodeVectorGraphic` takes a grid built in an isolate,
+* For a new symbol on the UI thread, `BarcodeWidget` is 1–3 ms faster
+  for Aztec, Data Matrix and PDF417: `BarcodeVectorGraphic` also encodes
+  the picture and has vector_graphics decode it. For QR Codes it is the
+  other way round: qr_gen encodes faster than `package:qr`, so `BarcodeVectorGraphic` takes about half
+  the time for 300 characters and 40% for 900, including the QR encoding. Only `BarcodeVectorGraphic` takes a grid built in an isolate,
   which matters for Aztec, whose encoder takes most of the time.
 * `BarcodeWidget` fills its box with the symbol, with no quiet zone, at the
   fractional module size that fits: 6.6 device pixels for the 900-byte
@@ -264,7 +276,9 @@ the grid built in an isolate):
   `package:barcode`'s default of 2.
 * ZXing read the screen images directly, a stricter test than a camera
   pointed at a phone, but it could not find either 900-byte Aztec code
-  from `BarcodeWidget`.
+  from `BarcodeWidget`. It found `BarcodeWidget`'s version 24 QR Code at
+  2.625, at 6.4 device pixels a module half of them edged in grey, but
+  could not correct its errors (a format error); at 3 it decoded.
 
 ## Memory
 

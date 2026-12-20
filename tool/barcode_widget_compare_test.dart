@@ -1,5 +1,5 @@
 // Compares BarcodeVectorGraphic with barcode_widget's BarcodeWidget for
-// Aztec codes, Data Matrix and PDF417 symbols of ticket sizes, shown 240
+// Aztec codes, Data Matrix, PDF417 symbols and QR Codes of ticket sizes, shown 240
 // logical pixels wide: how many pixels are neither dark nor light, how long a
 // new symbol and a repaint take, and (for Aztec) how wide the bullseye's
 // modules come out.
@@ -173,6 +173,32 @@ void main() {
                 barcode: Barcode.pdf417(moduleHeight: 3),
                 width: 240,
                 height: _height(grid),
+                drawText: false,
+                backgroundColor: const Color(0xFFFFFFFF),
+              ),
+            );
+          }(),
+        // QR Codes: ours from qr_gen, BarcodeWidget's from package:qr, both
+        // at error correction level M and in byte mode for printable ASCII.
+        for (final n in [300, 900])
+          () {
+            final text = ascii(n);
+            final qr = QrEncoder.encode(text, ecLevel: QrEcLevel.medium);
+            return (
+              name:
+                  'QR Code, $n ASCII characters, qr_gen version ${qr.version}',
+              data: text.codeUnits,
+              // Encoded afresh each time, as BarcodeWidget does.
+              grid: () => ModuleGrid.qr(
+                QrEncoder.encode(text, ecLevel: QrEcLevel.medium),
+              ),
+              barcodeWidget: () => BarcodeWidget(
+                data: text,
+                barcode: Barcode.qrCode(
+                  errorCorrectLevel: BarcodeQRCorrectionLevel.medium,
+                ),
+                width: 240,
+                height: 240,
                 drawText: false,
                 backgroundColor: const Color(0xFFFFFFFF),
               ),
