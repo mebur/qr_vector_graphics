@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'maxicode_tables.dart';
@@ -53,8 +54,18 @@ final class MaxiCode {
   /// beyond Latin-1. The designator goes first and takes two to five
   /// codewords.
   ///
+  /// With [structuredAppend], the symbol is one of a sequence of 2 to 8
+  /// that readers put back together; the marker goes before everything
+  /// else and takes two codewords. [MaxiCode.encodeSequence] splits data
+  /// that does not fit in one symbol.
+  ///
   /// Throws an [ArgumentError] if [data] does not fit.
-  factory MaxiCode.encode(List<int> data, {int mode = 4, int? eci}) {
+  factory MaxiCode.encode(
+    List<int> data, {
+    int mode = 4,
+    int? eci,
+    StructuredAppend? structuredAppend,
+  }) {
     if (mode != 4 && mode != 5) {
       throw ArgumentError.value(
         mode,
@@ -62,8 +73,71 @@ final class MaxiCode {
         'Modes 4 and 5; for 2 and 3, use MaxiCode.structuredCarrier',
       );
     }
-    final message = _padded(data, mode == 4 ? 93 : 77, 'mode $mode', eci);
+    final message = _padded(
+      data,
+      mode == 4 ? 93 : 77,
+      'mode $mode',
+      eci,
+      structuredAppend,
+    );
     return _symbol(mode, [mode, ...message.take(9)], message.sublist(9));
+  }
+
+  /// Encodes [data] in as few symbols as it fits in, up to 8, like
+  /// [MaxiCode.encode]: one symbol if it fits, or else a structured append
+  /// sequence, each symbol holding as much as fits after its two-codeword
+  /// marker. An [eci] goes in every symbol, so each reads right on its
+  /// own; with `eci: 26` (UTF-8), no character is split between symbols.
+  ///
+  /// Throws an [ArgumentError] if [data] needs more than 8 symbols.
+  static List<MaxiCode> encodeSequence(
+    List<int> data, {
+    int mode = 4,
+    int? eci,
+  }) {
+    if (mode != 4 && mode != 5) {
+      throw ArgumentError.value(mode, 'mode', 'Modes 4 and 5');
+    }
+    final capacity = mode == 4 ? 93 : 77;
+    final designator = eci == null ? 0 : _eciDesignator(eci).length;
+    if (designator + _encodeText(data).length <= capacity) {
+      return [MaxiCode.encode(data, mode: mode, eci: eci)];
+    }
+    final room = capacity - designator - 2;
+    final parts = <List<int>>[];
+    var start = 0;
+    while (start < data.length) {
+      if (parts.length == 8) {
+        throw ArgumentError.value(
+          data.length,
+          'data',
+          'Needs more than 8 symbols',
+        );
+      }
+      // The encoded length does not grow steadily with the length of the
+      // data (nine digits take fewer codewords than eight), so try from
+      // the longest that could fit down.
+      var end = min(data.length, start + 2 * room);
+      while (end > start &&
+          (_encodeText(data.sublist(start, end)).length > room ||
+              eci == 26 && end < data.length && data[end] & 0xC0 == 0x80)) {
+        end--;
+      }
+      if (end == start) {
+        throw ArgumentError.value(data, 'data', 'A character does not fit');
+      }
+      parts.add(data.sublist(start, end));
+      start = end;
+    }
+    return [
+      for (var i = 0; i < parts.length; i++)
+        MaxiCode.encode(
+          parts[i],
+          mode: mode,
+          eci: eci,
+          structuredAppend: (index: i + 1, count: parts.length),
+        ),
+    ];
   }
 
   /// Encodes a structured carrier message, as parcel carriers use: a
@@ -84,7 +158,7 @@ final class MaxiCode {
   /// the year instead.
   ///
   /// An [eci] applies to [message], as in [MaxiCode.encode], and goes at
-  /// its start.
+  /// its start, after the marker of a [structuredAppend] sequence.
   ///
   /// Throws an [ArgumentError] if [message] does not fit or the other
   /// values are out of range.
@@ -94,6 +168,7 @@ final class MaxiCode {
     required int serviceClass,
     List<int> message = const [],
     int? eci,
+    StructuredAppend? structuredAppend,
   }) {
     RangeError.checkValueInInterval(countryCode, 0, 999, 'countryCode');
     RangeError.checkValueInInterval(serviceClass, 0, 999, 'serviceClass');
@@ -143,7 +218,7 @@ final class MaxiCode {
     return _symbol(
       mode,
       primary,
-      _padded(message, 84, 'the secondary message', eci),
+      _padded(message, 84, 'the secondary message', eci, structuredAppend),
     );
   }
 
@@ -183,8 +258,10 @@ final class MaxiCode {
     int capacity,
     String what,
     int? eci,
+    StructuredAppend? append,
   ) {
     final message = [
+      if (append != null) ..._structuredAppend(append),
       if (eci != null) ..._eciDesignator(eci),
       ..._encodeText(data),
     ];
@@ -259,9 +336,22 @@ const List<List<int>> _postcode3 = [
 const List<int> _country = [53, 54, 43, 44, 45, 46, 47, 48, 37, 38];
 const List<int> _serviceClass = [55, 56, 57, 58, 59, 60, 49, 50, 51, 52];
 
+/// A symbol's place in a structured append sequence: [index] from 1 to
+/// [count], and [count] from 2 to 8.
+typedef StructuredAppend = ({int index, int count});
+
 const int _setA = 0, _setB = 1, _numericShift = 31;
 
 bool _isDigit(int byte) => byte >= 0x30 && byte <= 0x39;
+
+/// PAD at the start of the message, then the symbol's place in its
+/// sequence: (index - 1) << 3 | (count - 1).
+List<int> _structuredAppend(StructuredAppend append) {
+  final (:index, :count) = append;
+  RangeError.checkValueInInterval(count, 2, 8, 'count');
+  RangeError.checkValueInInterval(index, 1, count, 'index');
+  return [_pad, (index - 1) << 3 | (count - 1)];
+}
 
 /// The ECI codeword (27 in every code set) and the number after it in one
 /// to four codewords: 0xxxxx up to 31, 10xxxx xxxxxx up to 1023, 110xxx

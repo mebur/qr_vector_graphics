@@ -171,6 +171,15 @@ void main() {
       MaxiCode.encode(utf8.encode('Malmö–Köpenhamn 🚆 ¥€'), eci: 26),
       _pinned(_utf8Eci),
     );
+    // Symbol 4 of 8 in a structured append sequence, decoded by zxing-cpp
+    // to its text without the marker.
+    expect(
+      MaxiCode.encode(
+        'PART 4 OF 8'.codeUnits,
+        structuredAppend: (index: 4, count: 8),
+      ),
+      _pinned(_structuredAppend),
+    );
     // Two runs of nine digits, each in six codewords.
     expect(
       MaxiCode.encode('Order 123456789012 for abc 987654321xyz'.codeUnits),
@@ -353,6 +362,139 @@ void main() {
     );
     expect(() => MaxiCode.encode([65], eci: -1), throwsRangeError);
     expect(() => MaxiCode.encode([65], eci: 1000000), throwsRangeError);
+  });
+
+  test('structured append', () {
+    List<int> codewords(MaxiCode symbol) {
+      final codewords = List.filled(144, 0);
+      for (var i = 0; i < 990; i++) {
+        final bit = maxiCodeBitNumbers[i];
+        if (bit >= 0 && symbol.modules[i] != 0) {
+          codewords[bit ~/ 6] |= 1 << (5 - bit % 6);
+        }
+      }
+      return codewords;
+    }
+
+    // PAD, then (index - 1) << 3 | (count - 1), before an ECI.
+    for (final (index, count) in [(1, 2), (2, 2), (3, 8), (8, 8)]) {
+      expect(
+        codewords(
+          MaxiCode.encode(
+            [65],
+            eci: 26,
+            structuredAppend: (index: index, count: count),
+          ),
+        ).sublist(0, 6),
+        [4, 33, (index - 1) << 3 | (count - 1), 27, 26, 1],
+      );
+    }
+    expect(
+      codewords(
+        MaxiCode.encode([65], mode: 5, structuredAppend: (index: 2, count: 3)),
+      ).sublist(0, 4),
+      [5, 33, 10, 1],
+    );
+    // In modes 2 and 3, at the start of the secondary message.
+    expect(
+      codewords(
+        MaxiCode.structuredCarrier(
+          postcode: '1',
+          countryCode: 1,
+          serviceClass: 1,
+          message: [65],
+          structuredAppend: (index: 3, count: 5),
+        ),
+      ).sublist(20, 23),
+      [33, 20, 1],
+    );
+    MaxiCode.encode(
+      List.filled(91, 65),
+      structuredAppend: (index: 1, count: 2),
+    );
+    expect(
+      () => MaxiCode.encode(
+        List.filled(92, 65),
+        structuredAppend: (index: 1, count: 2),
+      ),
+      throwsArgumentError,
+    );
+    for (final (index, count) in [(1, 1), (1, 9), (0, 2), (3, 2)]) {
+      expect(
+        () => MaxiCode.encode(
+          [65],
+          structuredAppend: (index: index, count: count),
+        ),
+        throwsRangeError,
+      );
+    }
+
+    // encodeSequence: upper case and spaces are one set A codeword each,
+    // so each symbol's text can be read back from its codewords.
+    String text(MaxiCode symbol, int mode) {
+      final all = codewords(symbol);
+      final message = [
+        ...all.sublist(1, 10),
+        ...all.sublist(20, mode == 4 ? 104 : 88),
+      ];
+      final chars = <int>[];
+      for (final codeword in message.skip(2)) {
+        if (codeword == 33) break;
+        chars.add(maxiCodeSets[0][codeword]);
+      }
+      return String.fromCharCodes(chars);
+    }
+
+    final random = Random(6);
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ ';
+    for (final (length, mode, symbols) in [
+      (93, 4, 1),
+      (94, 4, 2),
+      (91 * 8, 4, 8),
+      (300, 5, 4),
+    ]) {
+      final data = String.fromCharCodes([
+        for (var i = 0; i < length; i++)
+          letters.codeUnitAt(random.nextInt(letters.length)),
+      ]);
+      final sequence = MaxiCode.encodeSequence(data.codeUnits, mode: mode);
+      expect(sequence, hasLength(symbols), reason: '$length');
+      if (symbols == 1) {
+        expect(sequence.single, MaxiCode.encode(data.codeUnits, mode: mode));
+        continue;
+      }
+      final parts = [for (final symbol in sequence) text(symbol, mode)];
+      expect(parts.join(), data);
+      for (var i = 0; i < sequence.length; i++) {
+        expect(codewords(sequence[i]).sublist(1, 3), [
+          33,
+          i << 3 | (symbols - 1),
+        ]);
+      }
+    }
+    expect(
+      () => MaxiCode.encodeSequence(List.filled(91 * 8 + 1, 65)),
+      throwsArgumentError,
+    );
+    expect(() => MaxiCode.encodeSequence([65], mode: 2), throwsArgumentError);
+    // With UTF-8, no character is split. 'A' takes one codeword and 'ö'
+    // (0xC3 0xB6) four, a shift and a codeword per byte, so 89 codewords
+    // of room would end just after the 0xC3 of the 18th 'ö'. Each later
+    // symbol must start, after its marker and ECI, with 'A' (1) or with
+    // 0xC3 (a shift to set C, 60, and 3), never with 0xB6 (in set E).
+    final utf8Sequence = MaxiCode.encodeSequence(
+      utf8.encode('Aö' * 60),
+      eci: 26,
+    );
+    expect(utf8Sequence.length, greaterThan(2));
+    for (final symbol in utf8Sequence.skip(1)) {
+      final start = codewords(symbol).sublist(5, 7);
+      expect(
+        start[0] == 1 || start[0] == 60 && start[1] == 3,
+        isTrue,
+        reason: '$start',
+      );
+    }
   });
 
   test('every byte', () {
@@ -713,4 +855,40 @@ const _utf8Eci = [
   '....##..##.#....###.##..#.##..',
   '######.#.#.####.##..###..#.##.',
   '#.###.##...#...#.#....###..#.#',
+];
+
+const _structuredAppend = [
+  '.....###.#.#.#.#.#.#.#.#.#.###',
+  '###....#....................#.',
+  '##.#....#.#.#.#.#.#.#.#.#.#...',
+  '.#.#.#.#.#.#.#.#.#.#.#.#.#.##.',
+  '.............................#',
+  '#.#.#.#.#.#.#.#.#.#.#.#.#.#.#.',
+  '.#.#.#.#.#.#.#.#.#.#.#.#.#.#..',
+  '..............................',
+  '#.#.#.#.#.#.#.#.#.#.#.#.#.#...',
+  '.#.#.#.#..###.#.....##.#.#.#..',
+  '...........####.#....#......##',
+  '#.#.#.#.##............#.#.#...',
+  '.#.#.#.#.##........#...#.#.#..',
+  '......##......................',
+  '#.#.#..#............###.#.#.#.',
+  '.#.#.###...............#.#.#..',
+  '......#.#...........#.......#.',
+  '#.#.#.#.#...........###.#.#...',
+  '.#.#.##.##.............#.#.##.',
+  '......#..#..........#.........',
+  '#.#.#..####........#.##.#.#.##',
+  '.#.#.#.##..........##..#.#.##.',
+  '........###..#.###.###........',
+  '#.#.#.#.#.#......#.#.##.#.#.#.',
+  '.#.#.#.#.#.#.#.#.#.##.#.###.#.',
+  '.....................#..##.##.',
+  '#.#.#.#.#.#.#.#.#.#.#.#....###',
+  '.#..##....#..##.....##.######.',
+  '...#..#..#.####....##.#.##.#.#',
+  '...######.#.....#..#..##..#...',
+  '##...##..#.###.....##.###..##.',
+  '##..####.....#.##.###.....###.',
+  '#..##....#####.#..###.##.##.##',
 ];
