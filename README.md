@@ -179,41 +179,59 @@ two rather than read them as device times):
   an embedded image and an error builder. `QrVectorGraphic` draws square
   modules, with colours, a quiet zone and a rendering strategy.
 
-## Compared with barcode_widget for Aztec codes
+## Compared with barcode_widget
 
 [barcode_widget](https://pub.dev/packages/barcode_widget) 2.0.5 draws
 `package:barcode` symbols too, so for the same data both widgets show the
-same Aztec code; they differ in how and when they draw it
-(`tool/aztec_compare_test.dart`; random data at 240 logical pixels behind
-20 logical pixels of padding; medians from `flutter test`, a debug VM with
-a software renderer, so compare the two rather than read them as device
-times):
+same Aztec code or Data Matrix; they differ in how and when they draw it
+(`tool/barcode_widget_compare_test.dart`; random data at 240 logical
+pixels behind 20 logical pixels of padding; medians from `flutter test`, a
+debug VM with a software renderer, so compare the two rather than read
+them as device times; "built elsewhere" is the time on the UI thread with
+the grid built in an isolate):
 
-| Data, pixel ratio | Widget | Grey pixels | New symbol | Repaint | ZXing 3.5.3 |
+| Symbol, pixel ratio | Widget | Grey pixels | New symbol | Repaint | ZXing 3.5.3 |
 |---|---|---|---|---|---|
-| 300 bytes, 3 | BarcodeVectorGraphic | 0 | 13 ms (3.1 ms with the grid built elsewhere) | 0.54 ms | decodes |
-| | BarcodeWidget | 56,798 | 12 ms | 11.1 ms | decodes |
-| 900 bytes, 3 | BarcodeVectorGraphic | 0 | 48 ms (5.2 ms with the grid built elsewhere) | 0.51 ms | decodes |
-| | BarcodeWidget | 95,086 | 45 ms | 45.2 ms | not found |
-| 300 bytes, 2.625 | BarcodeVectorGraphic | 0 | 16 ms (3.5 ms) | 0.68 ms | decodes |
-| | BarcodeWidget | 49,719 | 13 ms | 12.3 ms | decodes |
-| 900 bytes, 2.625 | BarcodeVectorGraphic | 0 | 41 ms (5.5 ms) | 0.62 ms | decodes |
-| | BarcodeWidget | 83,884 | 38 ms | 37.3 ms | not found |
+| Aztec, 300 bytes, 3 | BarcodeVectorGraphic | 0 | 11.8 ms (built elsewhere 2.9 ms) | 0.44 ms | decodes |
+| | BarcodeWidget | 57,302 | 10.0 ms | 9.5 ms | decodes |
+| Aztec, 900 bytes, 3 | BarcodeVectorGraphic | 0 | 42.2 ms (5.1 ms) | 0.47 ms | decodes |
+| | BarcodeWidget | 95,277 | 42.0 ms | 40.5 ms | not found |
+| Aztec, 300 bytes, 2.625 | BarcodeVectorGraphic | 0 | 15.9 ms (3.4 ms) | 0.71 ms | decodes |
+| | BarcodeWidget | 49,719 | 12.7 ms | 11.8 ms | decodes |
+| Aztec, 900 bytes, 2.625 | BarcodeVectorGraphic | 0 | 36.3 ms (5.4 ms) | 0.58 ms | decodes |
+| | BarcodeWidget | 83,884 | 35.4 ms | 36.4 ms | not found |
+| Data Matrix 72×72, 300 ASCII characters, 3 | BarcodeVectorGraphic | 0 | 4.3 ms (3.1 ms) | 0.39 ms | decodes |
+| | BarcodeWidget | 0 | 3.0 ms | 2.6 ms | decodes |
+| Data Matrix 120×120, 900 ASCII characters, 3 | BarcodeVectorGraphic | 0 | 10.9 ms (5.3 ms) | 0.40 ms | decodes |
+| | BarcodeWidget | 0 | 8.5 ms | 8.4 ms | decodes |
+| Data Matrix 72×72, 300 ASCII characters, 2.625 | BarcodeVectorGraphic | 0 | 4.9 ms (3.4 ms) | 0.59 ms | decodes |
+| | BarcodeWidget | 44,688 | 3.1 ms | 2.5 ms | decodes |
+| Data Matrix 120×120, 900 ASCII characters, 2.625 | BarcodeVectorGraphic | 0 | 11.4 ms (5.1 ms) | 0.47 ms | decodes |
+| | BarcodeWidget | 72,367 | 9.7 ms | 8.5 ms | decodes |
 
 * `BarcodeWidget` encodes the symbol in `paint`, so every repaint costs as
   much as a new symbol: anything that repaints it, such as an animation in
-  the same layer, runs the Aztec encoder again. `BarcodeVectorGraphic`
-  draws its picture again.
-* Encoding dominates a new symbol for both. Only `BarcodeVectorGraphic`
-  takes a grid built in an isolate, leaving 3–6 ms on the UI thread.
-* `BarcodeWidget` draws rectangles at the fractional module size that
-  fits its box (6.6 device pixels for 900 bytes at a ratio of 3), so
-  modules are alternately 6 and 7 pixels wide; it turns antialiasing off,
-  but in `flutter test` its edges still came out grey. Whether a phone's
-  renderer honours that was not checked.
+  the same layer, runs the encoder again. `BarcodeVectorGraphic` draws its
+  picture again, in about half a millisecond whatever the symbol.
+* For a new symbol on the UI thread, `BarcodeWidget` is 1–3 ms faster:
+  `BarcodeVectorGraphic` also encodes the picture and has vector_graphics
+  decode it. Only `BarcodeVectorGraphic` takes a grid built in an isolate,
+  which matters for Aztec, whose encoder takes most of the time.
+* `BarcodeWidget` fills its box with the symbol, with no quiet zone, at the
+  fractional module size that fits: 6.6 device pixels for the 900-byte
+  Aztec code at a ratio of 3, so modules are alternately 6 and 7 pixels
+  wide. It turns antialiasing off, but in `flutter test` those edges still
+  came out grey. Its Data Matrix symbols had no grey pixels at a ratio of
+  3 only because 72 and 120 modules divide its 720 pixels exactly; at
+  2.625 they come to 8.75 and 5.25 pixels. Whether a phone's renderer
+  honours the antialiasing setting was not checked.
+* `BarcodeWidget.fromBytes` gives `package:barcode`'s Data Matrix encoder
+  the bytes as codewords, without encoding them first, so ZXing read
+  300 ASCII characters given that way as 300 wrong ones, each one lower.
+  Its `String` constructor encodes them first and decodes correctly.
 * ZXing read the screen images directly, a stricter test than a camera
-  pointed at a phone, but it could not find either 900-byte symbol from
-  `BarcodeWidget`.
+  pointed at a phone, but it could not find either 900-byte Aztec code
+  from `BarcodeWidget`.
 
 ## Memory
 
