@@ -1,10 +1,13 @@
 ## 0.1.0
 
 * `ModuleGrid`: a grid of square modules, from a qr_gen `QrMatrix`
-  (`ModuleGrid.qr`), an Aztec code or a Data Matrix encoded with
-  `package:barcode` (`ModuleGrid.aztec`, `ModuleGrid.dataMatrix`), or any
+  (`ModuleGrid.qr`), an Aztec code, a Data Matrix or a PDF417
+  symbol encoded with `package:barcode` (`ModuleGrid.aztec`,
+  `ModuleGrid.dataMatrix`, `ModuleGrid.pdf417`), or any
   modules of your own. Data Matrix stops at 132×132: `package:barcode`
-  encodes 144×144 symbols wrongly.
+  encodes 144×144 symbols wrongly. `ModuleGrid.pdf417` repeats each PDF417
+  row `rowHeight` times and corrects the left row indicators
+  `package:barcode` writes wrongly.
 * `encodeModuleGrid` encodes a `ModuleGrid` in the binary format of
   vector_graphics, with no SVG in between; `encodeQrVectorGraphics` does
   the same for a `QrMatrix`. Each dark area is drawn

@@ -2,9 +2,9 @@
 
 Draws two-dimensional barcodes with
 [vector_graphics](https://pub.dev/packages/vector_graphics): QR Codes from
-[qr_gen](https://pub.dev/packages/qr_gen), Aztec codes and Data Matrix
-symbols from [barcode](https://pub.dev/packages/barcode), and any other grid
-of square modules. The module grid goes straight into vector_graphics'
+[qr_gen](https://pub.dev/packages/qr_gen), Aztec codes, Data Matrix and
+PDF417 symbols from [barcode](https://pub.dev/packages/barcode), and any
+other grid of square modules. The module grid goes straight into vector_graphics'
 binary format, without building and parsing an SVG first.
 
 ```dart
@@ -22,17 +22,29 @@ Other symbols go through a `ModuleGrid` and `BarcodeVectorGraphic`:
 ```dart
 BarcodeVectorGraphic(ModuleGrid.aztec(ticketBytes), width: 240)
 BarcodeVectorGraphic(ModuleGrid.dataMatrix(utf8.encode('ABC-123')), width: 120)
+BarcodeVectorGraphic(ModuleGrid.pdf417(ticketBytes), width: 400)
 BarcodeVectorGraphic(ModuleGrid(width, height, modules), width: 300)
 ```
 
 A `ModuleGrid` is a width, a height, the modules row after row (non-zero is
 dark) and the quiet zone its symbology asks for: 4 modules for
 `ModuleGrid.qr`, none for `ModuleGrid.aztec` (its finder is in the centre),
-1 for `ModuleGrid.dataMatrix`. `QrVectorGraphic(qr)` is
+1 for `ModuleGrid.dataMatrix`, 2 for `ModuleGrid.pdf417`. `QrVectorGraphic(qr)` is
 `BarcodeVectorGraphic(ModuleGrid.qr(qr))`. Grids compare by content, so a
 widget given an equal grid in a rebuild does not encode it again.
 `ModuleGrid.aztec` takes bytes and, like `package:barcode`, uses at least
 33% error correction unless given `minEccPercent`.
+
+PDF417 rows are taller than its modules are wide, so `ModuleGrid.pdf417`
+repeats each row `rowHeight` times (3 by default, the least the standard
+allows); the outlines cover the repeated rows at once, so the drawing does
+not grow. Its error correction level defaults to `package:barcode`'s 2;
+ISO/IEC 15438 recommends at least 3 above 40 data codewords, 4 above 160
+and 5 above 320. PDF417 symbols are wide (375 modules for 900 bytes), so
+give them room: at 240 logical pixels and a device pixel ratio of 3, a
+375-module symbol gets 1.9 device pixels a module, which snapping rounds
+down to 1, drawing it 375 of the 720 pixels wide. It still decoded, but a
+scanner's camera will do better with more.
 
 `package:barcode`'s Aztec encoder is slow: on an M-series Mac it takes
 3 ms for 100 bytes, 13 ms for 300 and 45 ms for 900, compiled ahead of time
@@ -46,12 +58,19 @@ final grid = await Isolate.run(() => ModuleGrid.aztec(ticketBytes));
 BarcodeVectorGraphic(grid, width: 240)
 ```
 
-The Aztec and Data Matrix encoders are not part of `package:barcode`'s
-public API, which only offers drawing operations; this package imports two
-of its source files and pins it to 2.2.x. `ModuleGrid.dataMatrix` refuses
+The Aztec, Data Matrix and PDF417 encoders are not part of
+`package:barcode`'s public API, which only offers drawing operations; this
+package imports their source files and pins it to 2.2.x. `ModuleGrid.dataMatrix` refuses
 data that needs the largest Data Matrix size, 144×144 (from about 1,300
 ASCII characters or 650 other bytes): ZXing read every smaller size from
-`package:barcode` 2.2.9, but no 144×144 symbol.
+`package:barcode` 2.2.9, but no 144×144 symbol. `package:barcode` 2.2.9
+also writes a wrong left row indicator into every third PDF417 row, as
+`(rows - 3) ~/ 3` where the standard (and its own right row indicators)
+say `(rows - 1) ~/ 3`: unless the row count is a multiple of 3, the two
+disagree and ZXing fails the error correction check. `ModuleGrid.pdf417`
+writes the right codeword over it; with that, PDF417 symbols of 3 to 60
+rows, of text and binary data, at error correction levels 2 to 5 and row
+heights 3 and 4, all decoded.
 
 Checked with ZXing 3.5.3's decoder, drawn by the widget at device pixel
 ratios 1, 2, 2.625 and 3 and 240 logical pixels: Aztec codes of 1 to
@@ -183,9 +202,10 @@ two rather than read them as device times):
 
 [barcode_widget](https://pub.dev/packages/barcode_widget) 2.0.5 draws
 `package:barcode` symbols too, so for the same data both widgets show the
-same Aztec code or Data Matrix; they differ in how and when they draw it
-(`tool/barcode_widget_compare_test.dart`; random data at 240 logical
-pixels behind 20 logical pixels of padding; medians from `flutter test`, a
+same Aztec code, Data Matrix or PDF417 symbol (apart from the PDF417 row
+indicators this package corrects); they differ in how and when they draw
+it (`tool/barcode_widget_compare_test.dart`; random data 240 logical
+pixels wide behind 20 logical pixels of padding; medians from `flutter test`, a
 debug VM with a software renderer, so compare the two rather than read
 them as device times; "built elsewhere" is the time on the UI thread with
 the grid built in an isolate):
@@ -208,6 +228,14 @@ the grid built in an isolate):
 | | BarcodeWidget | 44,688 | 3.1 ms | 2.5 ms | decodes |
 | Data Matrix 120×120, 900 ASCII characters, 2.625 | BarcodeVectorGraphic | 0 | 11.4 ms (5.1 ms) | 0.47 ms | decodes |
 | | BarcodeWidget | 72,367 | 9.7 ms | 8.5 ms | decodes |
+| PDF417 239×27 rows, 300 bytes, 3 | BarcodeVectorGraphic | 0 | 3.9 ms (2.9 ms) | 0.26 ms | decodes |
+| | BarcodeWidget | 38,798 | 2.4 ms | 2.2 ms | decodes |
+| PDF417 375×43 rows, 900 bytes, 3 | BarcodeVectorGraphic | 0 | 7.2 ms (4.9 ms) | 0.14 ms | decodes |
+| | BarcodeWidget | 59,576 | 5.6 ms | 5.2 ms | checksum error |
+| PDF417 239×27 rows, 300 bytes, 2.625 | BarcodeVectorGraphic | 0 | 4.7 ms (3.1 ms) | 0.51 ms | decodes |
+| | BarcodeWidget | 33,704 | 2.6 ms | 2.3 ms | decodes |
+| PDF417 375×43 rows, 900 bytes, 2.625 | BarcodeVectorGraphic | 0 | 8.2 ms (5.3 ms) | 0.48 ms | decodes |
+| | BarcodeWidget | 52,910 | 5.7 ms | 5.0 ms | checksum error |
 
 * `BarcodeWidget` encodes the symbol in `paint`, so every repaint costs as
   much as a new symbol: anything that repaints it, such as an animation in
@@ -229,6 +257,11 @@ the grid built in an isolate):
   the bytes as codewords, without encoding them first, so ZXing read
   300 ASCII characters given that way as 300 wrong ones, each one lower.
   Its `String` constructor encodes them first and decodes correctly.
+* `BarcodeWidget`'s PDF417 symbols carry `package:barcode`'s wrong left row
+  indicators: the 300-byte one has 27 rows, a multiple of 3, and decodes;
+  ZXing found the 43-row one and failed its error correction check. Both
+  widgets draw rows 3 modules high here; `BarcodeWidget` otherwise uses
+  `package:barcode`'s default of 2.
 * ZXing read the screen images directly, a stricter test than a camera
   pointed at a phone, but it could not find either 900-byte Aztec code
   from `BarcodeWidget`.
@@ -275,7 +308,8 @@ else: for every QR Code version, error correction level and three masks;
 for random square and rectangular grids from empty to full; for Aztec
 codes from 1 to 1,500 bytes, compact and full, after checking each one's
 bullseye and orientation marks; for Data Matrix symbols, after checking
-their finder edges; and for holes and modules that touch only at a corner.
+their finder edges; for PDF417 symbols, after checking each row's start
+and stop patterns and its repetition; and for holes and modules that touch only at a corner.
 `test/widget_test.dart` draws the widget with both rendering strategies and
 checks every module's pixels; that at fractional sizes and device pixel
 ratios every pixel is exactly dark or light, with each module a whole
@@ -285,9 +319,10 @@ pixels of the screen when the widget is placed at a fraction of one (but
 not when it is scaled); and that, unsnapped,
 there are no seams at a fractional scale.
 
-No Dart package decodes Aztec codes or Data Matrix symbols, so the tests
-check their structure, and pin four small symbols, module by module, that
-ZXing 3.5.3 decoded back to their data. Scanning larger symbols drawn by the
+No Dart package decodes Aztec codes, Data Matrix or PDF417 symbols, so the
+tests check their structure, and pin six small symbols, module by module,
+that ZXing 3.5.3 decoded back to their data (the two PDF417 ones have 7 and
+8 rows, so their row indicators are rewritten). Scanning larger symbols drawn by the
 widget was checked once with ZXing, outside the test suite (see above).
 
 ```sh

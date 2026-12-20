@@ -1,5 +1,5 @@
-/// Draws QR Codes from `package:qr_gen`, and Aztec codes, Data Matrix
-/// symbols and other module grids, with `package:vector_graphics`.
+/// Draws QR Codes from `package:qr_gen`, and Aztec codes, Data Matrix,
+/// PDF417 and other module grids, with `package:vector_graphics`.
 library;
 
 export 'package:qr_gen/qr_encoder.dart';

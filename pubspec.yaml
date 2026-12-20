@@ -1,7 +1,7 @@
 name: qr_vector_graphics
 description: >-
-  Draws QR Codes from qr_gen, Aztec codes, Data Matrix symbols and other
-  module grids with vector_graphics: encodes the grid straight into
+  Draws QR Codes from qr_gen, Aztec codes, Data Matrix and PDF417 symbols
+  and other module grids with vector_graphics: encodes the grid straight into
   vector_graphics' binary format, with no SVG in between.
 version: 0.1.0
 publish_to: none
