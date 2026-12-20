@@ -1,17 +1,21 @@
 import 'dart:typed_data';
 
-// package:barcode exports only drawing operations, not the module matrices
-// these encoders return; pubspec.yaml pins it to 2.2.x for that reason, and
-// the tests decode what these imports produce.
+// package:barcode exports only drawing operations, not the encoders or the
+// module matrices they return. pubspec.yaml pins it to 2.2.x for that
+// reason, and the tests pin symbols, module by module, that ZXing decoded.
 // ignore_for_file: implementation_imports
-import 'package:barcode/barcode.dart' show DataMatrixEncoder;
+import 'package:barcode/barcode.dart'
+    show DataMatrixEncoder, Pdf417SecurityLevel;
 import 'package:barcode/src/aztec.dart' show BarcodeAztec;
 import 'package:barcode/src/barcode_2d.dart' show Barcode2DMatrix;
 import 'package:barcode/src/datamatrix.dart' show BarcodeDataMatrix;
+import 'package:barcode/src/pdf417.dart' show BarcodePDF417;
+import 'package:barcode/src/pdf417_codewords.dart' as pdf417 show codewords;
 import 'package:qr_gen/qr_encoder.dart';
 
 /// A two-dimensional barcode as a grid of square modules, each dark or
-/// light: a QR Code, an Aztec code, a Data Matrix, or any other grid.
+/// light: a QR Code, an Aztec code, a Data Matrix, a PDF417 symbol, or any
+/// other grid.
 ///
 /// Two grids are equal when they have the same size, modules and quiet
 /// zone, so a widget given an equal grid does not encode it again.
@@ -99,6 +103,62 @@ final class ModuleGrid {
       );
     }
     return ModuleGrid._fromBarcode(matrix, quietZone: 1);
+  }
+
+  /// A PDF417 symbol holding [data], bytes from 0 to 255, encoded with
+  /// `package:barcode`, with the quiet zone of 2 modules that the standard
+  /// asks for.
+  ///
+  /// PDF417 rows are taller than its modules are wide: each row here is
+  /// [rowHeight] modules high (the standard asks for at least 3), so the
+  /// grid repeats each row that many times; the outlines drawn from it
+  /// cover the repeated rows at once, so the drawing does not grow.
+  /// [errorCorrectionLevel] is 0 to 8: `package:barcode` defaults to 2,
+  /// while ISO/IEC 15438 recommends at least 3 above 40 data codewords, 4
+  /// above 160 and 5 above 320. The number of columns is chosen to make the
+  /// symbol about [preferredRatio] times as wide as high.
+  ///
+  /// Throws a `BarcodeException` if [data] does not fit.
+  factory ModuleGrid.pdf417(
+    List<int> data, {
+    int errorCorrectionLevel = 2,
+    int rowHeight = 3,
+    double preferredRatio = 3,
+  }) {
+    RangeError.checkValueInInterval(
+      errorCorrectionLevel,
+      0,
+      8,
+      'errorCorrectionLevel',
+    );
+    if (rowHeight < 1) throw RangeError.range(rowHeight, 1, null, 'rowHeight');
+    if (!(preferredRatio > 0)) {
+      throw ArgumentError.value(preferredRatio, 'preferredRatio');
+    }
+    final matrix = BarcodePDF417(
+      Pdf417SecurityLevel.values[errorCorrectionLevel],
+      rowHeight.toDouble(),
+      preferredRatio,
+    ).convert(_bytes(data));
+    final pixels = matrix.pixels.toList();
+    final width = matrix.width, rows = matrix.height;
+    // package:barcode 2.2.9 writes (rows - 3) ~/ 3 into the left row
+    // indicator of rows 0, 3, 6...; ISO/IEC 15438 and its own right row
+    // indicators say (rows - 1) ~/ 3. When the two differ (unless the row
+    // count is a multiple of 3), ZXing reads a wrong row count and fails
+    // the error correction check. Write the right codeword over it: the 17
+    // modules after the 17 of the start pattern.
+    for (var r = 0; r < rows; r += 3) {
+      final pattern = pdf417.codewords[0][30 * (r ~/ 3) + (rows - 1) ~/ 3];
+      for (var i = 0; i < 17; i++) {
+        pixels[r * width + 17 + i] = (pattern >> (16 - i)) & 1 == 1;
+      }
+    }
+    return ModuleGrid(width, matrix.height * rowHeight, [
+      for (var r = 0; r < rows; r++)
+        for (var repeat = 0; repeat < rowHeight; repeat++)
+          for (var c = 0; c < width; c++) pixels[r * width + c] ? 1 : 0,
+    ], quietZone: 2);
   }
 
   /// The modules of a two-dimensional symbol from `package:barcode`.

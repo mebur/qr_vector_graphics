@@ -1,6 +1,6 @@
 // Compares BarcodeVectorGraphic with barcode_widget's BarcodeWidget for
-// Aztec codes and Data Matrix symbols of ticket sizes, shown at 240
-// logical pixels: how many pixels are neither dark nor light, how long a
+// Aztec codes, Data Matrix and PDF417 symbols of ticket sizes, shown 240
+// logical pixels wide: how many pixels are neither dark nor light, how long a
 // new symbol and a repaint take, and (for Aztec) how wide the bullseye's
 // modules come out.
 //
@@ -99,6 +99,13 @@ typedef _Case = ({
   Widget Function() barcodeWidget,
 });
 
+/// The height of a box 240 wide with [grid]'s proportions, quiet zone
+/// included, as BarcodeVectorGraphic takes it.
+double _height(ModuleGrid grid) =>
+    240 *
+    (grid.height + 2 * grid.quietZone) /
+    (grid.width + 2 * grid.quietZone);
+
 void main() {
   testWidgets('BarcodeVectorGraphic vs BarcodeWidget', (tester) async {
     final images = Platform.environment['QVG_IMAGES'];
@@ -151,6 +158,26 @@ void main() {
               ),
             );
           }(),
+        for (final n in [300, 900])
+          () {
+            final data = binary(n);
+            final grid = ModuleGrid.pdf417(data);
+            return (
+              name:
+                  'PDF417, $n bytes, ${grid.width} x ${grid.height ~/ 3} '
+                  'rows of 3',
+              data: data,
+              grid: () => ModuleGrid.pdf417(data),
+              barcodeWidget: () => BarcodeWidget.fromBytes(
+                data: data,
+                barcode: Barcode.pdf417(moduleHeight: 3),
+                width: 240,
+                height: _height(grid),
+                drawText: false,
+                backgroundColor: const Color(0xFFFFFFFF),
+              ),
+            );
+          }(),
         // BarcodeWidget.fromBytes hands the bytes to the Data Matrix encoder
         // as codewords, without encoding them first.
         () {
@@ -171,7 +198,7 @@ void main() {
         }(),
       ];
       for (final c in cases) {
-        print('${c.name}, pixel ratio $dpr, 240 logical px:');
+        print('${c.name}, pixel ratio $dpr, 240 logical px wide:');
         final widgets = <String, Widget Function(ModuleGrid?)>{
           'BarcodeVectorGraphic': (grid) =>
               BarcodeVectorGraphic(grid ?? c.grid(), width: 240),

@@ -379,9 +379,41 @@ void main() {
     }
   });
 
+  test('PDF417 symbols', () {
+    final random = Random(13);
+    const start = '11111111010101000', stop = '111111101000101001';
+    for (final length in [1, 10, 100, 300, 600, 900]) {
+      for (final (level, rowHeight) in [(2, 3), (5, 2), (4, 4)]) {
+        final data = [for (var i = 0; i < length; i++) random.nextInt(256)];
+        final grid = ModuleGrid.pdf417(
+          data,
+          errorCorrectionLevel: level,
+          rowHeight: rowHeight,
+        );
+        expect(grid.quietZone, 2);
+        expect(grid.height % rowHeight, 0);
+        // 17 modules per codeword: start, left indicator, data, right
+        // indicator, and a stop pattern of 18.
+        expect((grid.width - 1) % 17, 0);
+        String row(int r) => [
+          for (var c = 0; c < grid.width; c++) grid.isDark(r, c) ? '1' : '0',
+        ].join();
+        for (var r = 0; r < grid.height; r++) {
+          final modules = row(r);
+          expect(modules, startsWith(start), reason: '$length bytes, row $r');
+          expect(modules, endsWith(stop), reason: '$length bytes, row $r');
+          if (r % rowHeight != 0) {
+            expect(modules, row(r - r % rowHeight), reason: 'repeated row');
+          }
+        }
+        _expectDraws(encodeModuleGrid(grid), grid);
+      }
+    }
+  });
+
   // Symbols that ZXing 3.5.3 decoded back to their data, kept to catch any
   // change in what package:barcode or this package produce.
-  test('known Aztec and Data Matrix symbols', () {
+  test('known Aztec, Data Matrix and PDF417 symbols', () {
     final text = 'UL 2026-12-20 #42'.codeUnits;
     const binary = [0, 1, 127, 128, 200, 255];
     for (final (grid, rows) in [
@@ -389,9 +421,14 @@ void main() {
       (ModuleGrid.aztec(binary), _aztecBinary),
       (ModuleGrid.dataMatrix(text), _dataMatrixText),
       (ModuleGrid.dataMatrix(binary), _dataMatrixBinary),
+      // 7 and 8 rows: not multiples of 3, so the left row indicators
+      // package:barcode gets wrong are rewritten. One line per row.
+      (ModuleGrid.pdf417(text, errorCorrectionLevel: 1), _pdf417Text),
+      (ModuleGrid.pdf417(binary), _pdf417Binary),
     ]) {
+      final rowHeight = rows == _pdf417Text || rows == _pdf417Binary ? 3 : 1;
       expect([
-        for (var r = 0; r < grid.height; r++)
+        for (var r = 0; r < grid.height; r += rowHeight)
           [
             for (var c = 0; c < grid.width; c++) grid.isDark(r, c) ? '#' : '.',
           ].join(),
@@ -399,7 +436,7 @@ void main() {
     }
   });
 
-  test('Aztec and Data Matrix arguments', () {
+  test('Aztec, Data Matrix and PDF417 arguments', () {
     expect(() => ModuleGrid.aztec([256]), throwsArgumentError);
     expect(() => ModuleGrid.aztec([-1]), throwsArgumentError);
     expect(() => ModuleGrid.dataMatrix([300]), throwsArgumentError);
@@ -409,6 +446,16 @@ void main() {
     expect(ModuleGrid.dataMatrix(List.filled(1300, 65)).width, 132);
     expect(
       () => ModuleGrid.dataMatrix(List.filled(1500, 65)),
+      throwsArgumentError,
+    );
+    expect(() => ModuleGrid.pdf417([256]), throwsArgumentError);
+    expect(
+      () => ModuleGrid.pdf417([1], errorCorrectionLevel: 9),
+      throwsRangeError,
+    );
+    expect(() => ModuleGrid.pdf417([1], rowHeight: 0), throwsRangeError);
+    expect(
+      () => ModuleGrid.pdf417([1], preferredRatio: 0),
       throwsArgumentError,
     );
   });
@@ -590,4 +637,25 @@ const _dataMatrixBinary = [
   '######...##..#.#',
   '##.#....##..#.#.',
   '################',
+];
+
+const _pdf417Text = [
+  '########.#.#.#...#####.#.#.#####..##.#.#.....##....#....#.###.###...####.#.#.####....#######.#...#.#..#',
+  '########.#.#.#...#####.#.#..##....##.....#.###.#...##.#.#####...###.####.#.#..#......#######.#...#.#..#',
+  '########.#.#.#...###.#.#.######...#.#..##...#####..#...##.##.####...##.#.#..#####....#######.#...#.#..#',
+  '########.#.#.#...##.#.####..#####.####.#...#..####.#.#..###.###.....#.#.####..####...#######.#...#.#..#',
+  '########.#.#.#...##.#.###...#.....#.####..#...####.#####.#...#.##...####.#.###..###..#######.#...#.#..#',
+  '########.#.#.#...####.#.####.#....##..#####..#..#..#.#.###...######.####.#.####..#...#######.#...#.#..#',
+  '########.#.#.#...###.#..###.#####.#.##....##....#..####.##..#...###.##.#..###.####...#######.#...#.#..#',
+];
+
+const _pdf417Binary = [
+  '########.#.#.#...#####.#.#.#####..##.#.#....##.....##...###...##.#..####.#.#.####....#######.#...#.#..#',
+  '########.#.#.#...######.#.#...###.#####.#.#.##.....####.#.#....#....####.#.#..#......#######.#...#.#..#',
+  '########.#.#.#...###.#.#.######...###.#####...#.##.##...#.######.#..###.#.#...######.#######.#...#.#..#',
+  '########.#.#.#...##.#.####..#####.###.##...#....##.#....##...##..#..#.#.####..####...#######.#...#.#..#',
+  '########.#.#.#...###.#.###....##..###...#.##....#..##.##.####.....#.####.#.###..###..#######.#...#.#..#',
+  '########.#.#.#...####.#.####.#....#....#.##..#####.#...####...#...#.###.#.#####.#....#######.#...#.#..#',
+  '########.#.#.#...###.#..###.#####.#...#.###.###....#...###..###.#...##.#..###.####...#######.#...#.#..#',
+  '########.#.#.#...#####.#..#.##....###..#.##.#......###.##.###....#..#.#.######.###...#######.#...#.#..#',
 ];
