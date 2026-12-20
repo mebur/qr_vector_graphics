@@ -42,36 +42,106 @@ final class MaxiCode {
   ///
   /// Text takes a codeword per character for upper-case letters, digits
   /// and most punctuation, and lower-case letters after a latch; other
-  /// bytes take two. Modes 2 and 3 (structured carrier messages with a
-  /// postcode, country and service class) and numeric compaction are not
-  /// supported.
+  /// bytes take two. Numeric compaction is not supported. For modes 2 and
+  /// 3, see [MaxiCode.structuredCarrier].
   ///
   /// Throws an [ArgumentError] if [data] does not fit.
   factory MaxiCode.encode(List<int> data, {int mode = 4}) {
     if (mode != 4 && mode != 5) {
-      throw ArgumentError.value(mode, 'mode', 'Only modes 4 and 5');
-    }
-    final message = _encodeText(data);
-    final capacity = mode == 4 ? 93 : 77;
-    if (message.length > capacity) {
       throw ArgumentError.value(
-        data.length,
-        'data',
-        'Needs ${message.length} codewords; mode $mode holds $capacity',
+        mode,
+        'mode',
+        'Modes 4 and 5; for 2 and 3, use MaxiCode.structuredCarrier',
       );
     }
-    // Pad in whichever set the message ends in: PAD is codeword 33 in
-    // both A and B.
-    while (message.length < capacity) {
-      message.add(_pad);
+    final message = _padded(data, mode == 4 ? 93 : 77, 'mode $mode');
+    return _symbol(mode, [mode, ...message.take(9)], message.sublist(9));
+  }
+
+  /// Encodes a structured carrier message, as parcel carriers use: a
+  /// [postcode], a [countryCode] and a [serviceClass] in the primary
+  /// message, and [message], up to 84 codewords, in the secondary one,
+  /// with standard error correction.
+  ///
+  /// A postcode of 1 to 9 digits makes a mode 2 symbol; any other postcode
+  /// of up to 6 characters of code set A (upper-case letters, digits, space
+  /// and the punctuation `"#$%&'()*+,-./:`) makes a mode 3 symbol, padded
+  /// with spaces to 6. [countryCode] (ISO 3166 numeric) and
+  /// [serviceClass] are 0 to 999.
+  ///
+  /// Decoders put the primary message in front of the secondary one, as
+  /// postcode, country code and service class with a group separator
+  /// (0x1D) after each; if [message] starts with the ANSI MH10.8.3 header
+  /// `[)>`, RS, `01`, GS and a two-digit year, as UPS's do, they go after
+  /// the year instead.
+  ///
+  /// Throws an [ArgumentError] if [message] does not fit or the other
+  /// values are out of range.
+  factory MaxiCode.structuredCarrier({
+    required String postcode,
+    required int countryCode,
+    required int serviceClass,
+    List<int> message = const [],
+  }) {
+    RangeError.checkValueInInterval(countryCode, 0, 999, 'countryCode');
+    RangeError.checkValueInInterval(serviceClass, 0, 999, 'serviceClass');
+    final numeric =
+        postcode.isNotEmpty &&
+        postcode.length <= 9 &&
+        postcode.codeUnits.every((c) => c >= 0x30 && c <= 0x39);
+    final mode = numeric ? 2 : 3;
+    final bits = Uint8List(61); // Numbered from 1, as in ISO/IEC 16023.
+    void put(int value, List<int> where) {
+      for (var i = 0; i < where.length; i++) {
+        bits[where[i]] = (value >> (where.length - 1 - i)) & 1;
+      }
     }
 
+    put(mode, const [3, 4, 5, 6]);
+    if (numeric) {
+      put(postcode.length, _postcode2Length);
+      put(int.parse(postcode), _postcode2);
+    } else {
+      if (postcode.length > 6) {
+        throw ArgumentError.value(postcode, 'postcode', 'Up to 6 characters');
+      }
+      final padded = postcode.padRight(6);
+      for (var i = 0; i < 6; i++) {
+        final codeword = maxiCodeSets[0].indexOf(padded.codeUnitAt(i));
+        final char = codeword < 0 ? 0 : maxiCodeSets[0][codeword];
+        // Not CR, the separators FS, GS and RS, or a control symbol.
+        if (char < 32 || char >= _control) {
+          throw ArgumentError.value(
+            postcode,
+            'postcode',
+            'Not in code set A: "${padded[i]}"',
+          );
+        }
+        put(codeword, _postcode3[i]);
+      }
+    }
+    put(countryCode, _country);
+    put(serviceClass, _serviceClass);
+    final primary = [
+      for (var c = 0; c < 10; c++)
+        [
+          for (var b = 1; b <= 6; b++) bits[c * 6 + b],
+        ].fold(0, (v, b) => v * 2 + b),
+    ];
+    return _symbol(
+      mode,
+      primary,
+      _padded(message, 84, 'the secondary message'),
+    );
+  }
+
+  /// A symbol of the 10 [primary] codewords and the [secondary] ones, 84
+  /// with standard error correction or 68 with enhanced.
+  static MaxiCode _symbol(int mode, List<int> primary, List<int> secondary) {
     final codewords = Uint8List(144);
-    codewords[0] = mode;
-    codewords.setRange(1, 10, message);
-    codewords.setRange(10, 20, _reedSolomon(codewords.sublist(0, 10), 10));
-    final secondary = message.sublist(9);
-    final ecc = mode == 4 ? 40 : 56;
+    codewords.setRange(0, 10, primary);
+    codewords.setRange(10, 20, _reedSolomon(primary, 10));
+    final ecc = secondary.length == 84 ? 40 : 56;
     codewords.setRange(20, 20 + secondary.length, secondary);
     for (final parity in [0, 1]) {
       final half = [
@@ -93,6 +163,24 @@ final class MaxiCode {
       }
     }
     return MaxiCode._(modules);
+  }
+
+  /// [data] as codewords, padded to [capacity].
+  static List<int> _padded(List<int> data, int capacity, String what) {
+    final message = _encodeText(data);
+    if (message.length > capacity) {
+      throw ArgumentError.value(
+        data.length,
+        'data',
+        'Needs ${message.length} codewords; $what holds $capacity',
+      );
+    }
+    // Pad in whichever set the message ends in: PAD is codeword 33 in
+    // both A and B.
+    while (message.length < capacity) {
+      message.add(_pad);
+    }
+    return message;
   }
 
   static const int rows = 33, columns = 30;
@@ -131,6 +219,25 @@ bool _same(Uint8List a, Uint8List b) {
   }
   return true;
 }
+
+// Where the fields of a structured carrier message go: bit numbers of
+// the primary message, from 1, most significant bit first (ISO/IEC 16023,
+// as ZXing 3.5.3's DecodedBitStreamParser reads them).
+const List<int> _postcode2Length = [39, 40, 41, 42, 31, 32];
+const List<int> _postcode2 = [
+  33, 34, 35, 36, 25, 26, 27, 28, 29, 30, 19, 20, 21, 22, 23, //
+  24, 13, 14, 15, 16, 17, 18, 7, 8, 9, 10, 11, 12, 1, 2,
+];
+const List<List<int>> _postcode3 = [
+  [39, 40, 41, 42, 31, 32],
+  [33, 34, 35, 36, 25, 26],
+  [27, 28, 29, 30, 19, 20],
+  [21, 22, 23, 24, 13, 14],
+  [15, 16, 17, 18, 7, 8],
+  [9, 10, 11, 12, 1, 2],
+];
+const List<int> _country = [53, 54, 43, 44, 45, 46, 47, 48, 37, 38];
+const List<int> _serviceClass = [55, 56, 57, 58, 59, 60, 49, 50, 51, 52];
 
 const int _setA = 0, _setB = 1;
 const int _pad = 33, _shiftBFromA = 59, _latchBFromA = 63;

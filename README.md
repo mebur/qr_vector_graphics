@@ -143,10 +143,27 @@ MaxiCodeVectorGraphic(MaxiCode.encode(utf8.encode('UL 2026-12-20 #42')), width: 
 
 `MaxiCode.encode` writes mode 4 (standard error correction, up to 93
 codewords: 93 upper-case letters, digits and common punctuation, about 46
-other bytes) or `mode: 5` (enhanced error correction, up to 77). It does
-not write modes 2 and 3, the structured carrier messages with a postcode,
-country and service class that parcel carriers use, or numeric
-compaction. `MaxiCode(modules)` takes symbols encoded elsewhere, 33 rows of
+other bytes) or `mode: 5` (enhanced error correction, up to 77).
+`MaxiCode.structuredCarrier` writes modes 2 and 3, the structured carrier
+messages parcel carriers use: a postcode, an ISO 3166 country code and a
+service class in the primary message, and up to 84 codewords in the
+secondary one. A postcode of 1 to 9 digits gives mode 2, leading zeros
+kept; anything else of up to 6 characters of code set A (upper case,
+digits, space and some punctuation) gives mode 3, padded with spaces:
+
+```dart
+MaxiCode.structuredCarrier(
+  postcode: '152382802',
+  countryCode: 840,
+  serviceClass: 1,
+  message: utf8.encode('[)>\u001e01\u001d96 ...'),
+)
+```
+
+Decoders put the postcode, country code and service class, each followed
+by a group separator (0x1D), in front of the message, or after the year if
+the message starts with the ANSI MH10.8.3 header (`[)>`, RS, `01`, GS and
+a two-digit year) as UPS labels do. Numeric compaction is not written. `MaxiCode(modules)` takes symbols encoded elsewhere, 33 rows of
 30 modules. `package:barcode` has no MaxiCode encoder, so neither has
 barcode_widget, and there is nothing of theirs to compare with.
 
@@ -165,7 +182,9 @@ ZXing 3.5.3's MaxiCode decoder (Apache License 2.0), so the encoder writes
 what that decoder reads. ZXing's MaxiCode reader, which takes the image to
 hold the symbol alone (`PURE_BARCODE`), decoded every symbol back to its
 data: 48 encoded symbols in modes 4 and 5, from empty to full and covering
-every byte from 0 to 255, and 24 drawn by the widget, 120 and 240 logical
+every byte from 0 to 255; 32 in modes 2 and 3, with postcodes from `0` and
+`00123` to `999999999`, `B1050`, `EC1A1B` and a single space, a full
+secondary message and a UPS-style one with the header; and 24 drawn by the widget, 120 and 240 logical
 pixels wide at device pixel ratios 1, 2, 2.625 and 3, placed at a
 fractional offset. No real scanner was tried.
 
@@ -381,9 +400,10 @@ their data (the two PDF417 ones have 7 and 8 rows, so their row indicators
 are rewritten). Larger symbols drawn by the widget were decoded once with
 ZXing, outside the test suite (see above).
 
-`test/maxicode_test.dart` pins two MaxiCode symbols, in modes 4 and 5,
-that ZXing decoded; checks the fixed orientation modules and the capacity
-of each mode; checks, from the decoded drawing, that the winding number is
+`test/maxicode_test.dart` pins four MaxiCode symbols, one in each of
+modes 2 to 5, that ZXing decoded; checks the fixed orientation modules,
+the capacity of each mode, and which postcodes give mode 2, mode 3 or an
+error; checks, from the decoded drawing, that the winding number is
 1 at the centre and near each corner of every dark hexagon and 0 for
 every light one, and that the bullseye has light and dark rings of the
 right widths, for encoded symbols, every byte and random modules; and
