@@ -41,6 +41,10 @@ final class MaxiCode {
   /// error correction, up to 93 codewords of data) or mode 5 (enhanced
   /// error correction, up to 77).
   ///
+  /// Mode 6 is reader initialisation (reader programming): laid out like
+  /// mode 4, it tells a scanner that the data is meant for the scanner
+  /// itself, to configure it, and not for the application behind it.
+  ///
   /// Text takes a codeword per character for upper-case letters, digits
   /// and most punctuation, and lower-case letters after a latch; other
   /// bytes take two. Each run of nine digits takes six codewords (numeric
@@ -66,16 +70,16 @@ final class MaxiCode {
     int? eci,
     StructuredAppend? structuredAppend,
   }) {
-    if (mode != 4 && mode != 5) {
+    if (mode < 4 || mode > 6) {
       throw ArgumentError.value(
         mode,
         'mode',
-        'Modes 4 and 5; for 2 and 3, use MaxiCode.structuredCarrier',
+        'Modes 4 to 6; for 2 and 3, use MaxiCode.structuredCarrier',
       );
     }
     final message = _padded(
       data,
-      mode == 4 ? 93 : 77,
+      mode == 5 ? 77 : 93,
       'mode $mode',
       eci,
       structuredAppend,
@@ -95,10 +99,10 @@ final class MaxiCode {
     int mode = 4,
     int? eci,
   }) {
-    if (mode != 4 && mode != 5) {
-      throw ArgumentError.value(mode, 'mode', 'Modes 4 and 5');
+    if (mode < 4 || mode > 6) {
+      throw ArgumentError.value(mode, 'mode', 'Modes 4 to 6');
     }
-    final capacity = mode == 4 ? 93 : 77;
+    final capacity = mode == 5 ? 77 : 93;
     final designator = eci == null ? 0 : _eciDesignator(eci).length;
     if (designator + _encodeText(data).length <= capacity) {
       return [MaxiCode.encode(data, mode: mode, eci: eci)];
