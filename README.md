@@ -155,8 +155,9 @@ as UTF-8, and `structuredCarrier` takes one for its message.
 character set that holds it: ISO 8859-1 with no ECI; else Windows-1252
 with ECI 23, which adds € – — ‘ ’ “ ” • … ™ Š š Ž ž Œ œ Ÿ and a few more in
 one byte each; else Windows-1250 with ECI 21, for Central European text
-such as Polish, Czech and Hungarian (Ł ą ę ő ű č ř ů); else UTF-8 with ECI
-26. `encodeTextSequence` does the same
+such as Polish, Czech and Hungarian (Ł ą ę ő ű č ř ů); else Windows-1251
+with ECI 22, for Cyrillic text such as Russian, Ukrainian, Bulgarian and
+Serbian; else UTF-8 with ECI 26. `encodeTextSequence` does the same
 over several symbols, and `maxiCodeTextBytes` gives the bytes and ECI for
 a structured carrier message:
 
@@ -164,6 +165,7 @@ a structured carrier message:
 MaxiCode.encode(utf8.encode('Malmö–Köpenhamn'), eci: 26)
 MaxiCode.encodeText('Malmö–Köpenhamn') // Windows-1252, ECI 23
 MaxiCode.encodeText('Łódź – Kraków €') // Windows-1250, ECI 21
+MaxiCode.encodeText('Привет – «мир» €') // Windows-1251, ECI 22
 ```
 
 Data too long for one symbol can go in a structured append sequence of 2
@@ -255,9 +257,18 @@ characters outside Latin-1 in one symbol, curly quotes, dashes, € and ™,
 in modes 4 and 5, and a sequence of four), Windows-1250 with ECI 21
 (Polish, Czech and Hungarian sentences, all of its characters that
 Windows-1252 lacks or puts elsewhere over two symbols, mode 5 and a
-sequence of five), and UTF-8 with ECI 26 for Cyrillic and an emoji. Its
-Windows-1252 table matches Java's, and its Windows-1250 table was
-generated from Java's and Python's, which agree.
+sequence of five), Windows-1251 with ECI 22 (Russian, Ukrainian,
+Bulgarian and Serbian sentences, the whole Cyrillic alphabet, all of its
+other characters, mode 5 and a sequence of six), and UTF-8 with ECI 26 for
+Greek, an emoji and text mixing Cyrillic with Polish or German. Its
+Windows-1252, Windows-1250 and Windows-1251 tables were generated from
+Java's and Python's, which agree on every byte.
+
+For long Cyrillic text this encoder uses more codewords than zint: zint
+locks into code set D (or C or E) for a run of characters from it, one
+codeword each, where this encoder shifts before each one, two codewords
+each. "Привет – «мир» €" takes 25 codewords from zint and 36 here; both
+read the same.
 
 ZXing 3.5.3 ignores MaxiCode ECIs: it reads the ECI codeword and the
 number after it as characters. zxing-cpp 3.2.2 reads them, and decoded 16
@@ -483,12 +494,13 @@ their data (the two PDF417 ones have 7 and 8 rows, so their row indicators
 are rewritten). Larger symbols drawn by the widget were decoded once with
 ZXing, outside the test suite (see above).
 
-`test/maxicode_test.dart` pins eleven MaxiCode symbols: one in each of
+`test/maxicode_test.dart` pins twelve MaxiCode symbols: one in each of
 modes 2 to 5 and one with numeric compaction, that ZXing decoded; one
 with UTF-8 and ECI 26, one with Windows-1252 and ECI 23, one with
-Windows-1250 and ECI 21, one in a structured append sequence and one in
+Windows-1250 and ECI 21, one with Windows-1251 and ECI 22, one in a
+structured append sequence and one in
 mode 6, that zxing-cpp decoded; and two that zint draws identically. It checks which character set and ECI `encodeText` picks and the bytes
-it writes, for every Windows-1250 character, the ECI designator codewords at each size
+it writes, for every Windows-1250 and Windows-1251 character, the ECI designator codewords at each size
 boundary, the structured append marker in each mode and its place before
 an ECI, and that `encodeSequence` splits text into the fewest symbols,
 joins back into the data, and never splits a UTF-8 character; checks the fixed orientation modules,
