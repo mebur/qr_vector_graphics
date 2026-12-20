@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, so a new Flutter stable or a new release of a dependency
+    # that breaks the package shows up.
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+# Jobs only read the repository. Actions are pinned to commits, with the
+# release in a comment; Dependabot proposes updates.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed lib test tool example
+      - run: dart analyze lib test tool example
+      # The tool/ measurements are not tests: they assert nothing and take
+      # minutes, so only test/ runs here.
+      - run: flutter test
+
+  code-pages:
+    # lib/src/code_pages.g.dart is generated from Python's codecs; this
+    # fails if it was edited by hand or the generator changed without it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I tool/generate_code_pages.py
+      - run: git diff --exit-code lib/src/code_pages.g.dart
+
+  osv:
+    # Known vulnerabilities in the resolved dependencies.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+      # The library's pubspec.lock is not committed; resolve it as a user
+      # of the package would.
+      - run: flutter pub get
+      - uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        with:
+          scan-args: |-
+            -L
+            pubspec.lock
