@@ -150,10 +150,17 @@ configure it, and not for the application behind it. Each run of nine
 digits takes six codewords
 (numeric compaction). Decoders read the bytes as ISO 8859-1 unless an
 ECI (Extended Channel Interpretation) says otherwise: `eci: 26` marks them
-as UTF-8, and `structuredCarrier` takes one for its message:
+as UTF-8, and `structuredCarrier` takes one for its message.
+`MaxiCode.encodeText` takes a `String` and picks the most compact
+character set that holds it: ISO 8859-1 with no ECI; else Windows-1252
+with ECI 23, which adds € – — ‘ ’ “ ” • … ™ Š š Ž ž Œ œ Ÿ and a few more in
+one byte each; else UTF-8 with ECI 26. `encodeTextSequence` does the same
+over several symbols, and `maxiCodeTextBytes` gives the bytes and ECI for
+a structured carrier message:
 
 ```dart
 MaxiCode.encode(utf8.encode('Malmö–Köpenhamn'), eci: 26)
+MaxiCode.encodeText('Malmö–Köpenhamn') // Windows-1252, ECI 23
 ```
 
 Data too long for one symbol can go in a structured append sequence of 2
@@ -216,8 +223,10 @@ fractional offset. No real scanner was tried.
 zxing-cpp's own encoder, which draws MaxiCode with zint, wrote the same
 symbols as `MaxiCode.encode`, module for module, for plain text, mixed
 case with a latch and a shift, numeric compaction, 93 characters and ECI
-899; for UTF-8 text it chose ECI 21 (Windows-1252) where it was given
-UTF-8 bytes here, so those differ by design. It ignores reader
+899. For "Malmö–Köpenhamn" it chose ECI 21, Windows-1250, which also
+holds ö and – in one byte each and comes first in zint's search, where
+this package was given UTF-8 bytes; `encodeText` chooses Windows-1252
+(ECI 23). Both read the same. It ignores reader
 initialisation for MaxiCode, so mode 6 was checked by reading:
 zxing-cpp read mode 6 symbols (short, full, with ECI 26, with structured
 append, and a sequence of three) back to their data and reported them as
@@ -235,6 +244,12 @@ two characters: for every symbol where those are not control codewords in
 ZXing's table (4 of 8 and 8 of 8 are), they are PAD and
 `(index - 1) << 3 | (count - 1)`, the layout zint writes and zxing-cpp
 reads.
+
+Text from `encodeText` decoded in zxing-cpp to the same text, with the
+ECI it chose: Latin-1 with none, Windows-1252 with ECI 23 (all 27 of its
+characters outside Latin-1 in one symbol, curly quotes, dashes, € and ™,
+in modes 4 and 5, and a sequence of four), and UTF-8 with ECI 26 for
+Cyrillic and an emoji. Its Windows-1252 table matches Java's.
 
 ZXing 3.5.3 ignores MaxiCode ECIs: it reads the ECI codeword and the
 number after it as characters. zxing-cpp 3.2.2 reads them, and decoded 16
@@ -460,10 +475,11 @@ their data (the two PDF417 ones have 7 and 8 rows, so their row indicators
 are rewritten). Larger symbols drawn by the widget were decoded once with
 ZXing, outside the test suite (see above).
 
-`test/maxicode_test.dart` pins nine MaxiCode symbols: one in each of
+`test/maxicode_test.dart` pins ten MaxiCode symbols: one in each of
 modes 2 to 5 and one with numeric compaction, that ZXing decoded; one
-with UTF-8 and ECI 26, one in a structured append sequence and one in
-mode 6, that zxing-cpp decoded; and one that zint draws identically. It checks the ECI designator codewords at each size
+with UTF-8 and ECI 26, one with Windows-1252 and ECI 23, one in a
+structured append sequence and one in mode 6, that zxing-cpp decoded; and one that zint draws identically. It checks which character set and ECI `encodeText` picks and the bytes
+it writes, the ECI designator codewords at each size
 boundary, the structured append marker in each mode and its place before
 an ECI, and that `encodeSequence` splits text into the fewest symbols,
 joins back into the data, and never splits a UTF-8 character; checks the fixed orientation modules,

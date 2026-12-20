@@ -191,6 +191,11 @@ void main() {
       MaxiCode.encode('Hello, World! 123456789 abc'.codeUnits),
       _pinned(_sameAsZint),
     );
+    // Windows-1252 with ECI 23, decoded by zxing-cpp.
+    expect(
+      MaxiCode.encodeText('“Hello” — it’s 9€ … ok™'),
+      _pinned(_windows1252),
+    );
     // Two runs of nine digits, each in six codewords.
     expect(
       MaxiCode.encode('Order 123456789012 for abc 987654321xyz'.codeUnits),
@@ -537,6 +542,48 @@ void main() {
     final sequence = MaxiCode.encodeSequence(List.filled(200, 65), mode: 6);
     expect(sequence, hasLength(3));
     expect(sequence.map(mode), everyElement(6));
+  });
+
+  test('text in the most compact character set', () {
+    for (final (text, bytes, eci) in [
+      ('', <int>[], null),
+      ('Malmö Ångström ÿ', latin1.encode('Malmö Ångström ÿ'), null),
+      // Windows-1252 puts these in 0x80 to 0x9F.
+      (
+        '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ',
+        [
+          0x80, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B, //
+          0x8C, 0x8E, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99,
+          0x9A, 0x9B, 0x9C, 0x9E, 0x9F,
+        ],
+        23,
+      ),
+      (
+        'Malmö–Köpenhamn',
+        [...latin1.encode('Malmö'), 0x96, ...latin1.encode('Köpenhamn')],
+        23,
+      ),
+      // Not in Windows-1252: UTF-8.
+      ('Привет', utf8.encode('Привет'), 26),
+      ('€ 🚆', utf8.encode('€ 🚆'), 26),
+      ('Ł', utf8.encode('Ł'), 26),
+    ]) {
+      final (gotBytes, gotEci) = maxiCodeTextBytes(text);
+      expect(gotBytes, bytes, reason: text);
+      expect(gotEci, eci, reason: text);
+      expect(
+        MaxiCode.encodeText(text, mode: 5),
+        MaxiCode.encode(bytes, mode: 5, eci: eci),
+        reason: text,
+      );
+    }
+    final long = '“Göteborg” – Malmö – Köpenhamn … ' * 8;
+    final (bytes, eci) = maxiCodeTextBytes(long);
+    expect(eci, 23);
+    expect(
+      MaxiCode.encodeTextSequence(long),
+      MaxiCode.encodeSequence(bytes, eci: 23),
+    );
   });
 
   test('every byte', () {
@@ -1005,4 +1052,40 @@ const _sameAsZint = [
   '##.#.##.##..#...###.#.##...###',
   '...###..#.##.#.....#..#.###.#.',
   '..#.###.#......##.##..#.......',
+];
+
+const _windows1252 = [
+  '..####.#####.#..#.#####..#####',
+  '####.#####..##.##.###...##.##.',
+  '###.#.##.#.####...#.##########',
+  '.#.#.#####.....#####.#######..',
+  '......#.##.######.####..##.##.',
+  '#.#.#....########...##....#...',
+  '.#.#.#.#.#.#.#.#.#.#.#.#.#.#..',
+  '..............................',
+  '#.#.#.#.#.#.#.#.#.#.#.#.#.#..#',
+  '.#.#.#.######.##....##.#.#.##.',
+  '........#.###.###..#.#......##',
+  '#.#.#.#.#.#.......#...#.#.#.#.',
+  '.#.#.#.#..#.......####.#.#.#..',
+  '......####.........#..........',
+  '#.#.#..#...........##.#.#.#..#',
+  '.#.#.#.#...............#.#.##.',
+  '........#...........#.......##',
+  '#.#.#.##............#.#.#.#.#.',
+  '.#.#.#.###.........###.#.#.###',
+  '.......#....................#.',
+  '#.#.#..##.#.......#.###.#.#...',
+  '.#.#.#.####......####..#.#.#..',
+  '.........##.#...#####.......##',
+  '#.#.#.#.###..###.#.#.##.#.#.#.',
+  '.#.#.#.#.#.#.#.#.#.##....#..##',
+  '....................##..#...#.',
+  '#.#.#.#.#.#.#.#.#.#.....######',
+  '####..#.##...##.#.#..##...#...',
+  '###.###.#...###.##..#...##..#.',
+  '#.####......##....##..#.####..',
+  '#.##.#.###.#....####.###...#..',
+  '#.###...#.###.##.#.###..###...',
+  '#.#.....#....###.#..#......##.',
 ];
