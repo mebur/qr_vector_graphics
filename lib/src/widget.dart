@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:qr_gen/qr_encoder.dart';
 import 'package:vector_graphics/vector_graphics_compat.dart';
@@ -74,11 +75,15 @@ class _BytesKey {
 /// whole number of device pixels wide, rounded down, and the symbol is
 /// centred on a whole device pixel, so module edges fall between pixels and
 /// antialiasing leaves no grey edges. What the rounding takes off goes to
-/// the margin around the symbol, which has the [lightColor]. This assumes
-/// the widget itself starts on a whole device pixel, as it does unless an
-/// ancestor places it at a fraction of one. With less than one device pixel
-/// per module, or with [snapToPixels] false, the symbol fills the widget
-/// exactly instead.
+/// the margin around the symbol, which has the [lightColor]. Wherever an
+/// ancestor places the widget, the symbol is moved by up to half a device
+/// pixel when it is painted, so that it starts on a whole device pixel of
+/// the screen. That needs the widget to be only moved, not scaled or
+/// rotated, by its ancestors; a symbol in a layer that is moved without
+/// being painted again (as scrolling moves a list item with its own repaint
+/// boundary) keeps the position it was painted for. With less than one
+/// device pixel per module, or with [snapToPixels] false, the symbol fills
+/// the widget exactly instead.
 ///
 /// By default it is drawn as a picture each frame, like a `CustomPainter`,
 /// and keeps no bitmap. With [RenderingStrategy.raster], `VectorGraphic`
@@ -210,10 +215,90 @@ class _BarcodeVectorGraphicState extends State<BarcodeVectorGraphic> {
         alignment: Alignment.topLeft,
         child: Padding(
           padding: EdgeInsets.only(left: left, top: top),
-          child: _graphic(symbolWidth / dpr, symbolHeight / dpr),
+          child: _PixelSnap(
+            devicePixelRatio: dpr,
+            child: _graphic(symbolWidth / dpr, symbolHeight / dpr),
+          ),
         ),
       ),
     );
     return light == null ? box : ColoredBox(color: light, child: box);
+  }
+}
+
+/// Paints its child moved by up to half a device pixel, so that the child
+/// starts on a whole device pixel of the screen.
+class _PixelSnap extends SingleChildRenderObjectWidget {
+  const _PixelSnap({required this.devicePixelRatio, super.child});
+
+  final double devicePixelRatio;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderPixelSnap(devicePixelRatio);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderPixelSnap renderObject) {
+    renderObject.devicePixelRatio = devicePixelRatio;
+  }
+}
+
+class _RenderPixelSnap extends RenderProxyBox {
+  _RenderPixelSnap(this._devicePixelRatio);
+
+  double _devicePixelRatio;
+  set devicePixelRatio(double value) {
+    if (value == _devicePixelRatio) return;
+    _devicePixelRatio = value;
+    markNeedsPaint();
+  }
+
+  /// How far the child was last painted from where layout put it.
+  Offset _shift = Offset.zero;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final child = this.child;
+    if (child == null) return;
+    _shift = _snap();
+    context.paintChild(child, offset + _shift);
+  }
+
+  /// The move, in logical pixels, from this box's position on the screen
+  /// to the nearest whole device pixel; zero if an ancestor scales, rotates
+  /// or skews it, since its modules are then no whole number of pixels.
+  Offset _snap() {
+    // Local to global logical pixels.
+    final m = getTransformTo(null).storage;
+    const epsilon = 1e-9;
+    if ((m[0] - 1).abs() > epsilon ||
+        (m[5] - 1).abs() > epsilon ||
+        m[1].abs() > epsilon ||
+        m[4].abs() > epsilon ||
+        m[3].abs() > epsilon ||
+        m[7].abs() > epsilon ||
+        (m[15] - 1).abs() > epsilon) {
+      return Offset.zero;
+    }
+    final dpr = _devicePixelRatio;
+    final x = m[12] * dpr, y = m[13] * dpr;
+    return Offset((x.roundToDouble() - x) / dpr, (y.roundToDouble() - y) / dpr);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final child = this.child;
+    if (child == null) return false;
+    return result.addWithPaintOffset(
+      offset: _shift,
+      position: position,
+      hitTest: (result, transformed) =>
+          child.hitTest(result, position: transformed),
+    );
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    transform.translateByDouble(_shift.dx, _shift.dy, 0, 1);
   }
 }

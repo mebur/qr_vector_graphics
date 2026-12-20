@@ -25,7 +25,10 @@ Future<(ByteData, int)> _render(
       textDirection: TextDirection.ltr,
       child: ColoredBox(
         color: const Color(0xFFFF0000),
-        child: Center(
+        // At the top left, the boundary is on whole device pixels of the
+        // screen, so its image shows what the screen would.
+        child: Align(
+          alignment: Alignment.topLeft,
           child: RepaintBoundary(key: key, child: child),
         ),
       ),
@@ -45,6 +48,14 @@ Future<(ByteData, int)> _render(
   }))!;
 }
 
+/// Whether each channel of RGBA colours [a] and [b] differs by at most 2.
+bool _near(int a, int b) {
+  for (var shift = 0; shift < 32; shift += 8) {
+    if (((a >> shift & 0xFF) - (b >> shift & 0xFF)).abs() > 2) return false;
+  }
+  return true;
+}
+
 /// The RGBA colour at pixel [x], [y].
 int _pixel(ByteData rgba, int width, int x, int y) =>
     rgba.getUint32((y * width + x) * 4);
@@ -55,23 +66,31 @@ int _pixel(ByteData rgba, int width, int x, int y) =>
 /// whole device pixel in it is exactly dark or light: each module a whole
 /// number of device pixels, the symbol centred on a whole device pixel, the
 /// margin light.
+///
+/// With an [inset], the widget is placed that far from the top left of the
+/// screen, at a fraction of a device pixel, and the symbol must still start
+/// on a whole device pixel.
 Future<void> _expectCrisp(
   WidgetTester tester,
   ModuleGrid grid, {
   required double dpr,
   double? width,
   double? height,
+  Offset inset = Offset.zero,
   RenderingStrategy strategy = RenderingStrategy.picture,
 }) async {
   tester.view.devicePixelRatio = dpr;
   addTearDown(tester.view.reset);
   final (rgba, imageWidth) = await _render(
     tester,
-    BarcodeVectorGraphic(
-      grid,
-      width: width,
-      height: height,
-      strategy: strategy,
+    Padding(
+      padding: EdgeInsets.only(left: inset.dx, top: inset.dy),
+      child: BarcodeVectorGraphic(
+        grid,
+        width: width,
+        height: height,
+        strategy: strategy,
+      ),
     ),
     pixelRatio: dpr,
   );
@@ -79,7 +98,7 @@ Future<void> _expectCrisp(
   final columns = grid.width + 2 * zone, rows = grid.height + 2 * zone;
   final boxWidth = width ?? height! * columns / rows;
   final boxHeight = height ?? width! * rows / columns;
-  expect(imageWidth, (boxWidth * dpr).ceil());
+  expect(imageWidth, ((inset.dx + boxWidth) * dpr).ceil());
   expect(
     tester.getSize(find.byType(BarcodeVectorGraphic)),
     Size(boxWidth, boxHeight),
@@ -87,12 +106,16 @@ Future<void> _expectCrisp(
 
   final module = min(boxWidth * dpr / columns, boxHeight * dpr / rows).floor();
   expect(module, greaterThanOrEqualTo(1));
-  final left = ((boxWidth * dpr - module * columns) / 2).floor();
-  final top = ((boxHeight * dpr - module * rows) / 2).floor();
-  // A box that is not a whole number of device pixels covers its last
-  // column and row only partly; check the whole pixels.
-  for (var y = 0; y < (boxHeight * dpr).floor(); y++) {
-    for (var x = 0; x < (boxWidth * dpr).floor(); x++) {
+  // Where the box is, in device pixels, and where the symbol must be: its
+  // place in the box, moved to the nearest whole device pixel.
+  final boxLeft = inset.dx * dpr, boxTop = inset.dy * dpr;
+  final left =
+      boxLeft.round() + ((boxWidth * dpr - module * columns) / 2).floor();
+  final top = boxTop.round() + ((boxHeight * dpr - module * rows) / 2).floor();
+  // A box that does not start and end on whole device pixels covers its
+  // first and last columns and rows only partly; check the whole pixels.
+  for (var y = boxTop.ceil(); y < (boxTop + boxHeight * dpr).floor(); y++) {
+    for (var x = boxLeft.ceil(); x < (boxLeft + boxWidth * dpr).floor(); x++) {
       final c = (x - left) ~/ module - zone, r = (y - top) ~/ module - zone;
       final dark =
           x >= left &&
@@ -105,7 +128,10 @@ Future<void> _expectCrisp(
       // Light: the quiet zone, the margin and light modules.
       final expected = dark ? 0x000000FF : 0xFFFFFFFF;
       final actual = _pixel(rgba, imageWidth, x, y);
-      if (actual != expected) {
+      // Allow 2/255 per channel: positions such as 52 / 2.625 logical
+      // pixels are not exact in floating point, and antialiasing turns the
+      // difference into a level or two.
+      if (!_near(actual, expected)) {
         fail(
           'Pixel ($x, $y), module ($r, $c) of $grid: '
           '${actual.toRadixString(16)}, expected '
@@ -275,6 +301,45 @@ void main() {
   });
   testWidgets('a wide grid in a tall box', (tester) async {
     await _expectCrisp(tester, wide, dpr: 1, width: 200, height: 300);
+  });
+
+  for (final (dpr, inset) in [
+    (2.625, const Offset(20, 20)), // 52.5 device pixels
+    (3.0, const Offset(0.1, 10.45)),
+    (1.5, const Offset(3.3, 0.7)),
+  ]) {
+    testWidgets('snapped on screen at $inset, pixel ratio $dpr', (
+      tester,
+    ) async {
+      final random = Random(7);
+      final grid = ModuleGrid.aztec([
+        for (var i = 0; i < 300; i++) random.nextInt(256),
+      ]);
+      await _expectCrisp(tester, grid, dpr: dpr, width: 240, inset: inset);
+    });
+  }
+
+  testWidgets('not snapped when scaled', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final (rgba, width) = await _render(
+      tester,
+      Padding(
+        padding: const EdgeInsets.only(left: 0.3),
+        child: Transform.scale(
+          scale: 2,
+          alignment: Alignment.topLeft,
+          child: QrVectorGraphic(qr, width: side * 2.0),
+        ),
+      ),
+    );
+    // Painted where the transform puts it: the finder pattern's left edge,
+    // after a quiet zone of 4 modules of 2 x 2 pixels, is 16.3 pixels in, so
+    // column 16 is partly dark and column 15 white. (Snapped as if not
+    // scaled, the symbol would move 0.3 x 2 pixels left, to 15.7.)
+    expect(_pixel(rgba, width, 15, 20), 0xFFFFFFFF);
+    expect(_pixel(rgba, width, 16, 20) >> 24, inInclusiveRange(30, 225));
+    expect(_pixel(rgba, width, 17, 20), 0x000000FF);
   });
 
   test('loaders for the same symbol share a cache key', () {
