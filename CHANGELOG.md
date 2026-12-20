@@ -18,8 +18,8 @@
   messages of modes 2 and 3 (`MaxiCode.structuredCarrier`) and for reader
   initialisation (mode 6), with numeric
   compaction of nine-digit runs an optional ECI (`eci: 26` for
-  UTF-8; `MaxiCode.encodeText` picks ISO 8859-1, Windows-1252 with ECI 23
-  or UTF-8 for a `String`) and structured append, with `MaxiCode.encodeSequence` splitting
+  UTF-8; `MaxiCode.encodeText` picks ISO 8859-1, Windows-1252 with ECI 23,
+  Windows-1250 with ECI 21 or UTF-8 for a `String`) and structured append, with `MaxiCode.encodeSequence` splitting
   data over up to 8 symbols; `encodeMaxiCode` draws it as
   hexagon outlines and a bullseye, and `MaxiCodeVectorGraphic` and
   `MaxiCodeBytesLoader` show it.
