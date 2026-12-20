@@ -144,7 +144,10 @@ MaxiCodeVectorGraphic(MaxiCode.encode(utf8.encode('UL 2026-12-20 #42')), width: 
 `MaxiCode.encode` writes mode 4 (standard error correction, up to 93
 codewords: 93 upper-case letters and common punctuation, 138 digits,
 about 46 other bytes) or `mode: 5` (enhanced error correction, up to 77
-codewords, 113 digits). Each run of nine digits takes six codewords
+codewords, 113 digits), or `mode: 6`, reader initialisation: laid out like
+mode 4, it tells a scanner that the data is for the scanner itself, to
+configure it, and not for the application behind it. Each run of nine
+digits takes six codewords
 (numeric compaction). Decoders read the bytes as ISO 8859-1 unless an
 ECI (Extended Channel Interpretation) says otherwise: `eci: 26` marks them
 as UTF-8, and `structuredCarrier` takes one for its message:
@@ -209,6 +212,16 @@ numeric compaction, from nine zeros to 138 digits, after lower case and
 shifted bytes, and in a structured carrier message; and 24 drawn by the widget, 120 and 240 logical
 pixels wide at device pixel ratios 1, 2, 2.625 and 3, placed at a
 fractional offset. No real scanner was tried.
+
+zxing-cpp's own encoder, which draws MaxiCode with zint, wrote the same
+symbols as `MaxiCode.encode`, module for module, for plain text, mixed
+case with a latch and a shift, numeric compaction, 93 characters and ECI
+899; for UTF-8 text it chose ECI 21 (Windows-1252) where it was given
+UTF-8 bytes here, so those differ by design. It ignores reader
+initialisation for MaxiCode, so mode 6 was checked by reading:
+zxing-cpp read mode 6 symbols (short, full, with ECI 26, with structured
+append, and a sequence of three) back to their data and reported them as
+reader initialisation; ZXing 3.5.3 rejects mode 6.
 
 Structured append was checked the same way. zxing-cpp recognised the
 marker in 16 symbols (every place in sequences of 2, 3 and 8, mode 5,
@@ -447,10 +460,10 @@ their data (the two PDF417 ones have 7 and 8 rows, so their row indicators
 are rewritten). Larger symbols drawn by the widget were decoded once with
 ZXing, outside the test suite (see above).
 
-`test/maxicode_test.dart` pins seven MaxiCode symbols, one in each of
-modes 2 to 5 and one with numeric compaction, that ZXing decoded, and one
-with UTF-8 and ECI 26 and one in a structured append sequence that
-zxing-cpp decoded; checks the ECI designator codewords at each size
+`test/maxicode_test.dart` pins nine MaxiCode symbols: one in each of
+modes 2 to 5 and one with numeric compaction, that ZXing decoded; one
+with UTF-8 and ECI 26, one in a structured append sequence and one in
+mode 6, that zxing-cpp decoded; and one that zint draws identically. It checks the ECI designator codewords at each size
 boundary, the structured append marker in each mode and its place before
 an ECI, and that `encodeSequence` splits text into the fewest symbols,
 joins back into the data, and never splits a UTF-8 character; checks the fixed orientation modules,

@@ -15,7 +15,8 @@
   available alone as `package:qr_vector_graphics/qr_vector_graphics_encoder.dart`.
 * `MaxiCode`, a MaxiCode symbol of hexagonal modules, with an encoder
   for modes 4 and 5 (`MaxiCode.encode`) and for the structured carrier
-  messages of modes 2 and 3 (`MaxiCode.structuredCarrier`), with numeric
+  messages of modes 2 and 3 (`MaxiCode.structuredCarrier`) and for reader
+  initialisation (mode 6), with numeric
   compaction of nine-digit runs an optional ECI (`eci: 26` for
   UTF-8) and structured append, with `MaxiCode.encodeSequence` splitting
   data over up to 8 symbols; `encodeMaxiCode` draws it as
