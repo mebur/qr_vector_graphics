@@ -6,27 +6,29 @@ import 'package:qr_gen/qr_encoder.dart';
 import 'package:vector_graphics/vector_graphics_compat.dart';
 
 import 'encoder.dart';
+import 'module_grid.dart';
 
-/// A [BytesLoader] for `VectorGraphic` that draws a QR Code.
+/// A [BytesLoader] for `VectorGraphic` that draws a [ModuleGrid]: a QR
+/// Code, an Aztec code, a Data Matrix.
 ///
 /// The symbol is encoded once, when the loader is created; that takes about
 /// a millisecond even for the largest symbols. Two loaders for the same
 /// symbol, quiet zone and colours share one cache entry in
 /// `package:vector_graphics`.
-class QrBytesLoader extends BytesLoader {
-  QrBytesLoader(
-    QrMatrix qr, {
-    int quietZone = 4,
+class BarcodeBytesLoader extends BytesLoader {
+  BarcodeBytesLoader(
+    ModuleGrid grid, {
+    int? quietZone,
     Color darkColor = const Color(0xFF000000),
     Color? lightColor = const Color(0xFFFFFFFF),
-  }) : bytes = encodeQrVectorGraphics(
-         qr,
+  }) : bytes = encodeModuleGrid(
+         grid,
          quietZone: quietZone,
          darkColor: darkColor.toARGB32(),
          lightColor: lightColor?.toARGB32(),
        );
 
-  /// The encoded drawing, as [encodeQrVectorGraphics] returns it.
+  /// The encoded drawing, as [encodeModuleGrid] returns it.
   final Uint8List bytes;
 
   late final _key = _BytesKey(bytes);
@@ -57,36 +59,38 @@ class _BytesKey {
   int get hashCode => _hash;
 }
 
-/// Draws a QR Code with `package:vector_graphics`.
+/// Draws a two-dimensional barcode with `package:vector_graphics`.
 ///
 /// ```dart
-/// QrVectorGraphic(QrEncoder.encode('https://example.com/'), width: 200)
+/// BarcodeVectorGraphic(ModuleGrid.aztec(ticketBytes), width: 240)
 /// ```
 ///
-/// The symbol is square; give [width] or [height], or both. With neither, it
-/// takes the size of the drawing in modules, which is usually too small.
+/// Give [width] or [height], or both. With one, the other follows from the
+/// symbol's proportions; with neither, the widget takes the size of the
+/// drawing in modules, which is usually too small.
 ///
 /// The widget takes the size it is given, but by default the symbol inside
 /// it is snapped to whole device pixels ([snapToPixels]): each module is a
 /// whole number of device pixels wide, rounded down, and the symbol is
 /// centred on a whole device pixel, so module edges fall between pixels and
 /// antialiasing leaves no grey edges. What the rounding takes off goes to
-/// the margin around the symbol, which has the [lightColor]. This assumes the widget itself starts on a
-/// whole device pixel, as it does unless an ancestor places it at a
-/// fraction of one. With less than one device pixel per module, or with
-/// [snapToPixels] false, the symbol fills the widget exactly instead.
+/// the margin around the symbol, which has the [lightColor]. This assumes
+/// the widget itself starts on a whole device pixel, as it does unless an
+/// ancestor places it at a fraction of one. With less than one device pixel
+/// per module, or with [snapToPixels] false, the symbol fills the widget
+/// exactly instead.
 ///
 /// By default it is drawn as a picture each frame, like a `CustomPainter`,
 /// and keeps no bitmap. With [RenderingStrategy.raster], `VectorGraphic`
 /// instead keeps a bitmap at the size it is shown (width x height x 4 bytes
 /// in device pixels: about 2 MB at 240 logical pixels and a device pixel
-/// ratio of 3), which is cheaper to draw again but rarely worth it for a QR
-/// Code.
-class QrVectorGraphic extends StatefulWidget {
-  const QrVectorGraphic(
-    this.qr, {
+/// ratio of 3), which is cheaper to draw again but rarely worth it for a
+/// barcode.
+class BarcodeVectorGraphic extends StatefulWidget {
+  const BarcodeVectorGraphic(
+    this.grid, {
     super.key,
-    this.quietZone = 4,
+    this.quietZone,
     this.darkColor = const Color(0xFF000000),
     this.lightColor = const Color(0xFFFFFFFF),
     this.width,
@@ -96,11 +100,12 @@ class QrVectorGraphic extends StatefulWidget {
     this.snapToPixels = true,
   });
 
-  /// The symbol, for example from `QrEncoder.encode`.
-  final QrMatrix qr;
+  /// The symbol, for example from [ModuleGrid.aztec].
+  final ModuleGrid grid;
 
-  /// Light modules around the symbol; the standard asks for at least 4.
-  final int quietZone;
+  /// Light modules around the symbol, or null for the grid's own
+  /// [ModuleGrid.quietZone].
+  final int? quietZone;
 
   final Color darkColor;
 
@@ -119,23 +124,44 @@ class QrVectorGraphic extends StatefulWidget {
   final bool snapToPixels;
 
   @override
-  State<QrVectorGraphic> createState() => _QrVectorGraphicState();
+  State<BarcodeVectorGraphic> createState() => _BarcodeVectorGraphicState();
 }
 
-class _QrVectorGraphicState extends State<QrVectorGraphic> {
-  late QrBytesLoader _loader = _load();
+/// Draws a QR Code from `package:qr_gen`: a [BarcodeVectorGraphic] of
+/// [ModuleGrid.qr], with a quiet zone of 4 modules unless given another.
+///
+/// ```dart
+/// QrVectorGraphic(QrEncoder.encode('https://example.com/'), width: 200)
+/// ```
+class QrVectorGraphic extends BarcodeVectorGraphic {
+  QrVectorGraphic(
+    QrMatrix qr, {
+    super.key,
+    int super.quietZone = 4,
+    super.darkColor,
+    super.lightColor,
+    super.width,
+    super.height,
+    super.semanticsLabel,
+    super.strategy,
+    super.snapToPixels,
+  }) : super(ModuleGrid.qr(qr));
+}
 
-  QrBytesLoader _load() => QrBytesLoader(
-    widget.qr,
+class _BarcodeVectorGraphicState extends State<BarcodeVectorGraphic> {
+  late BarcodeBytesLoader _loader = _load();
+
+  BarcodeBytesLoader _load() => BarcodeBytesLoader(
+    widget.grid,
     quietZone: widget.quietZone,
     darkColor: widget.darkColor,
     lightColor: widget.lightColor,
   );
 
   @override
-  void didUpdateWidget(QrVectorGraphic old) {
+  void didUpdateWidget(BarcodeVectorGraphic old) {
     super.didUpdateWidget(old);
-    if (!identical(old.qr, widget.qr) ||
+    if (old.grid != widget.grid ||
         old.quietZone != widget.quietZone ||
         old.darkColor != widget.darkColor ||
         old.lightColor != widget.lightColor) {
@@ -155,18 +181,27 @@ class _QrVectorGraphicState extends State<QrVectorGraphic> {
   Widget build(BuildContext context) {
     if (!widget.snapToPixels) return _graphic(widget.width, widget.height);
 
-    final modules = widget.qr.size + 2 * widget.quietZone;
-    final boxWidth = widget.width ?? widget.height ?? modules.toDouble();
-    final boxHeight = widget.height ?? boxWidth;
+    final zone = widget.quietZone ?? widget.grid.quietZone;
+    final columns = widget.grid.width + 2 * zone;
+    final rows = widget.grid.height + 2 * zone;
+    final boxWidth =
+        widget.width ??
+        (widget.height == null
+            ? columns.toDouble()
+            : widget.height! * columns / rows);
+    final boxHeight = widget.height ?? boxWidth * rows / columns;
     final dpr =
         MediaQuery.maybeDevicePixelRatioOf(context) ??
         View.of(context).devicePixelRatio;
-    final modulePx = (min(boxWidth, boxHeight) * dpr / modules).floor();
+    final modulePx = min(
+      boxWidth * dpr / columns,
+      boxHeight * dpr / rows,
+    ).floor();
     if (modulePx < 1) return _graphic(widget.width, widget.height);
 
-    final symbolPx = modulePx * modules;
-    final left = ((boxWidth * dpr - symbolPx) / 2).floor() / dpr;
-    final top = ((boxHeight * dpr - symbolPx) / 2).floor() / dpr;
+    final symbolWidth = modulePx * columns, symbolHeight = modulePx * rows;
+    final left = ((boxWidth * dpr - symbolWidth) / 2).floor() / dpr;
+    final top = ((boxHeight * dpr - symbolHeight) / 2).floor() / dpr;
     final light = widget.lightColor;
     final box = SizedBox(
       width: boxWidth,
@@ -175,7 +210,7 @@ class _QrVectorGraphicState extends State<QrVectorGraphic> {
         alignment: Alignment.topLeft,
         child: Padding(
           padding: EdgeInsets.only(left: left, top: top),
-          child: _graphic(symbolPx / dpr, symbolPx / dpr),
+          child: _graphic(symbolWidth / dpr, symbolHeight / dpr),
         ),
       ),
     );

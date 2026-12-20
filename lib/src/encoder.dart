@@ -1,7 +1,10 @@
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:qr_gen/qr_encoder.dart';
 import 'package:vector_graphics_codec/vector_graphics_codec.dart';
+
+import 'module_grid.dart';
 
 /// The largest drawing side, in modules, that half-precision floats hold
 /// exactly: every whole number up to 2048 is representable.
@@ -13,13 +16,14 @@ const int _srcOver = 3;
 /// `PathFillType.nonZero.index`.
 const int _nonZero = 0;
 
-/// Encodes [qr] in the binary format of `package:vector_graphics`, with no
-/// SVG in between.
+/// Encodes [grid] in the binary format of `package:vector_graphics`, with
+/// no SVG in between.
 ///
 /// The drawing is one unit per module and includes [quietZone] light
-/// modules on each side (the standard asks for at least 4), so it is
-/// `qr.size + 2 * quietZone` units square; `VectorGraphic` scales it to
-/// the size it is given.
+/// modules on each side, by default the grid's own [ModuleGrid.quietZone],
+/// so it is `grid.width + 2 * quietZone` units wide and
+/// `grid.height + 2 * quietZone` high; `VectorGraphic` scales it to the
+/// size it is given.
 ///
 /// [darkColor] and [lightColor] are 32-bit ARGB values such as
 /// `0xFF000000`. With [lightColor] null the background is transparent.
@@ -32,34 +36,31 @@ const int _nonZero = 0;
 ///
 /// Uses only pure-Dart code, so it runs in isolates, on servers and in
 /// build tools.
-Uint8List encodeQrVectorGraphics(
-  QrMatrix qr, {
-  int quietZone = 4,
+Uint8List encodeModuleGrid(
+  ModuleGrid grid, {
+  int? quietZone,
   int darkColor = 0xFF000000,
   int? lightColor = 0xFFFFFFFF,
 }) {
-  final side = qr.size + 2 * quietZone;
-  if (quietZone < 0 || side > _maxSide) {
-    throw RangeError.range(
-      quietZone,
-      0,
-      (_maxSide - qr.size) ~/ 2,
-      'quietZone',
-    );
+  final zone = quietZone ?? grid.quietZone;
+  final longer = max(grid.width, grid.height);
+  if (zone < 0 || longer + 2 * zone > _maxSide) {
+    throw RangeError.range(zone, 0, (_maxSide - longer) ~/ 2, 'quietZone');
   }
+  final width = grid.width + 2 * zone, height = grid.height + 2 * zone;
   _checkColor(darkColor, 'darkColor');
   if (lightColor != null) _checkColor(lightColor, 'lightColor');
 
   const codec = VectorGraphicsCodec();
   final buffer = VectorGraphicsBuffer();
-  codec.writeSize(buffer, side.toDouble(), side.toDouble());
+  codec.writeSize(buffer, width.toDouble(), height.toDouble());
 
   final darkPaint = codec.writeFill(buffer, darkColor, _srcOver);
   final lightPaint = lightColor == null
       ? null
       : codec.writeFill(buffer, lightColor, _srcOver);
 
-  final outlines = moduleOutlines(qr);
+  final outlines = moduleOutlines(grid);
   var corners = 0;
   for (final outline in outlines) {
     corners += outline.length;
@@ -72,19 +73,19 @@ Uint8List encodeQrVectorGraphics(
     for (var i = 0; i < outline.length; i++) {
       final (x, y) = outline[i];
       types[t++] = i == 0 ? ControlPointTypes.moveTo : ControlPointTypes.lineTo;
-      points[p++] = (x + quietZone).toDouble();
-      points[p++] = (y + quietZone).toDouble();
+      points[p++] = (x + zone).toDouble();
+      points[p++] = (y + zone).toDouble();
     }
     types[t++] = ControlPointTypes.close;
   }
 
-  final s = side.toDouble();
+  final w = width.toDouble(), h = height.toDouble();
   final background = lightPaint == null
       ? null
       : codec.writePath(
           buffer,
           Uint8List.fromList(_rectangleTypes),
-          Float32List.fromList([0, 0, s, 0, s, s, 0, s]),
+          Float32List.fromList([0, 0, w, 0, w, h, 0, h]),
           _nonZero,
           half: true,
         );
@@ -97,6 +98,20 @@ Uint8List encodeQrVectorGraphics(
   final data = buffer.done();
   return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
 }
+
+/// Encodes [qr] like [encodeModuleGrid], with a quiet zone of 4 modules
+/// unless given another.
+Uint8List encodeQrVectorGraphics(
+  QrMatrix qr, {
+  int quietZone = 4,
+  int darkColor = 0xFF000000,
+  int? lightColor = 0xFFFFFFFF,
+}) => encodeModuleGrid(
+  ModuleGrid.qr(qr),
+  quietZone: quietZone,
+  darkColor: darkColor,
+  lightColor: lightColor,
+);
 
 const List<int> _rectangleTypes = [
   ControlPointTypes.moveTo,
@@ -112,7 +127,7 @@ void _checkColor(int color, String name) {
   }
 }
 
-/// The outlines of the dark areas of [qr], as closed polygons of corner
+/// The outlines of the dark areas of [grid], as closed polygons of corner
 /// points in module coordinates without the quiet zone.
 ///
 /// Every edge between a dark module and a light one (or the edge of the
@@ -125,22 +140,25 @@ void _checkColor(int color, String name) {
 /// or outside 0. Where two dark modules touch only at a corner, the loop
 /// turns towards the module it came along, so diagonal neighbours stay
 /// separate loops. Only the points where a loop turns are kept.
-List<List<(int, int)>> moduleOutlines(QrMatrix qr) {
-  final rows = qr.toRows();
-  final size = qr.size;
+List<List<(int, int)>> moduleOutlines(ModuleGrid grid) {
+  final width = grid.width, height = grid.height, modules = grid.modules;
   bool dark(int r, int c) =>
-      r >= 0 && c >= 0 && r < size && c < size && rows[r][c];
+      r >= 0 &&
+      c >= 0 &&
+      r < height &&
+      c < width &&
+      modules[r * width + c] != 0;
 
   // Outgoing edges at each grid point, one bit per direction.
-  final side = size + 1;
-  final out = Uint8List(side * side);
-  for (var r = 0; r < size; r++) {
-    for (var c = 0; c < size; c++) {
-      if (!rows[r][c]) continue;
-      if (!dark(r - 1, c)) out[r * side + c] |= 1 << _east;
-      if (!dark(r, c + 1)) out[r * side + c + 1] |= 1 << _south;
-      if (!dark(r + 1, c)) out[(r + 1) * side + c + 1] |= 1 << _west;
-      if (!dark(r, c - 1)) out[(r + 1) * side + c] |= 1 << _north;
+  final stride = width + 1;
+  final out = Uint8List(stride * (height + 1));
+  for (var r = 0; r < height; r++) {
+    for (var c = 0; c < width; c++) {
+      if (modules[r * width + c] == 0) continue;
+      if (!dark(r - 1, c)) out[r * stride + c] |= 1 << _east;
+      if (!dark(r, c + 1)) out[r * stride + c + 1] |= 1 << _south;
+      if (!dark(r + 1, c)) out[(r + 1) * stride + c + 1] |= 1 << _west;
+      if (!dark(r, c - 1)) out[(r + 1) * stride + c] |= 1 << _north;
     }
   }
 
@@ -153,9 +171,9 @@ List<List<(int, int)>> moduleOutlines(QrMatrix qr) {
       var direction = _lowestBit(out[start]);
       int? first;
       while (true) {
-        final x = at % side, y = at ~/ side;
+        final x = at % stride, y = at ~/ stride;
         final edges = out[at];
-        // Turn right (towards the dark side) if possible, else go straight,
+        // Turn right (towards the dark stride) if possible, else go straight,
         // else turn left.
         final next = edges & (1 << ((direction + 1) % 4)) != 0
             ? (direction + 1) % 4
@@ -170,13 +188,13 @@ List<List<(int, int)>> moduleOutlines(QrMatrix qr) {
         assert(edges & (1 << next) != 0, 'A loop cannot end mid-way');
         out[at] &= ~(1 << next);
         direction = next;
-        at += _step(next, side);
+        at += _step(next, stride);
         if (at == start) {
           // Closed. (Any closed walk will do: every grid point has as many
           // edges in as out, so what is left still splits into loops.) The
           // start is a corner if the loop arrives in another direction than
           // it left.
-          if (direction != first) points.add((start % side, start ~/ side));
+          if (direction != first) points.add((start % stride, start ~/ stride));
           break;
         }
       }
@@ -188,11 +206,11 @@ List<List<(int, int)>> moduleOutlines(QrMatrix qr) {
 
 const int _east = 0, _south = 1, _west = 2, _north = 3;
 
-int _step(int direction, int side) => switch (direction) {
+int _step(int direction, int stride) => switch (direction) {
   _east => 1,
-  _south => side,
+  _south => stride,
   _west => -1,
-  _ => -side,
+  _ => -stride,
 };
 
 int _lowestBit(int bits) {
