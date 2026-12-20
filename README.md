@@ -152,6 +152,18 @@ as UTF-8, and `structuredCarrier` takes one for its message:
 ```dart
 MaxiCode.encode(utf8.encode('Malmö–Köpenhamn'), eci: 26)
 ```
+
+Data too long for one symbol can go in a structured append sequence of 2
+to 8 symbols that readers join back together. `MaxiCode.encodeSequence`
+splits it, filling each symbol, and returns a single symbol when the data
+fits in one; `structuredAppend: (index: 2, count: 3)` marks a symbol by
+hand, in any mode. The marker takes two codewords per symbol. An ECI goes
+in every symbol, so each reads right on its own, and with `eci: 26` no
+UTF-8 character is split between two symbols:
+
+```dart
+final symbols = MaxiCode.encodeSequence(utf8.encode(longText), eci: 26);
+```
 `MaxiCode.structuredCarrier` writes modes 2 and 3, the structured carrier
 messages parcel carriers use: a postcode, an ISO 3166 country code and a
 service class in the primary message, and up to 84 codewords in the
@@ -197,6 +209,19 @@ numeric compaction, from nine zeros to 138 digits, after lower case and
 shifted bytes, and in a structured carrier message; and 24 drawn by the widget, 120 and 240 logical
 pixels wide at device pixel ratios 1, 2, 2.625 and 3, placed at a
 fractional offset. No real scanner was tried.
+
+Structured append was checked the same way. zxing-cpp recognised the
+marker in 16 symbols (every place in sequences of 2, 3 and 8, mode 5,
+with an ECI and in a structured carrier message) and decoded each to its
+own text; the symbols of three sequences from `encodeSequence` (400
+characters of text in 6, 300 bytes of UTF-8 in 6, 400 digits in mode 5 in
+4) joined back into their data, and each UTF-8 symbol read as whole
+characters alone. Its Python binding does not report the index and
+count, so those were read from ZXing 3.5.3, which takes the marker for
+two characters: for every symbol where those are not control codewords in
+ZXing's table (4 of 8 and 8 of 8 are), they are PAD and
+`(index - 1) << 3 | (count - 1)`, the layout zint writes and zxing-cpp
+reads.
 
 ZXing 3.5.3 ignores MaxiCode ECIs: it reads the ECI codeword and the
 number after it as characters. zxing-cpp 3.2.2 reads them, and decoded 16
@@ -422,10 +447,13 @@ their data (the two PDF417 ones have 7 and 8 rows, so their row indicators
 are rewritten). Larger symbols drawn by the widget were decoded once with
 ZXing, outside the test suite (see above).
 
-`test/maxicode_test.dart` pins six MaxiCode symbols, one in each of
+`test/maxicode_test.dart` pins seven MaxiCode symbols, one in each of
 modes 2 to 5 and one with numeric compaction, that ZXing decoded, and one
-with UTF-8 and ECI 26 that zxing-cpp decoded; checks the ECI designator
-codewords at each size boundary; checks the fixed orientation modules,
+with UTF-8 and ECI 26 and one in a structured append sequence that
+zxing-cpp decoded; checks the ECI designator codewords at each size
+boundary, the structured append marker in each mode and its place before
+an ECI, and that `encodeSequence` splits text into the fewest symbols,
+joins back into the data, and never splits a UTF-8 character; checks the fixed orientation modules,
 the capacity of each mode, and which postcodes give mode 2, mode 3 or an
 error; checks, from the decoded drawing, that the winding number is
 1 at the centre and near each corner of every dark hexagon and 0 for
