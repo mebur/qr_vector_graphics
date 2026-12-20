@@ -142,13 +142,24 @@ MaxiCodeVectorGraphic(MaxiCode.encode(utf8.encode('ID 2026-12-20 #42')), width: 
 ```
 
 `MaxiCode.encode` writes mode 4 (standard error correction, up to 93
-codewords: 93 upper-case letters and common punctuation, 138 digits,
-about 46 other bytes) or `mode: 5` (enhanced error correction, up to 77
+codewords: 93 upper-case letters and common punctuation, 138 digits, 92
+lower-case letters, 91 accented letters or other bytes from one of code
+sets C to E, 46 bytes that each need a set of their own) or `mode: 5` (enhanced error correction, up to 77
 codewords, 113 digits), or `mode: 6`, reader initialisation: laid out like
 mode 4, it tells a scanner that the data is for the scanner itself, to
-configure it, and not for the application behind it. Each run of nine
-digits takes six codewords
-(numeric compaction). Decoders read the bytes as ISO 8859-1 unless an
+configure it, and not for the application behind it.
+
+The encoder finds the fewest codewords for the data: it writes each
+character in the code set the decoder is in, shifts to another set for
+one character, takes two or three set A characters from set B with
+2SHIFTA or 3SHIFTA, latches between sets A and B, and locks into set C,
+D or E for a run of characters from it; each run of nine digits can take
+six codewords (numeric compaction). On 300 random mixes of every set, it
+never needed more codewords than zint, needed fewer for 9, and drew the
+same symbol as zint for 173; zxing-cpp decoded all 300, and ZXing 3.5.3
+40 more without an ECI.
+
+ Decoders read the bytes as ISO 8859-1 unless an
 ECI (Extended Channel Interpretation) says otherwise: `eci: 26` marks them
 as UTF-8, and `structuredCarrier` takes one for its message.
 `MaxiCode.encodeText` takes a `String` and picks the most compact
@@ -264,11 +275,8 @@ Greek, an emoji and text mixing Cyrillic with Polish or German. Its
 Windows-1252, Windows-1250 and Windows-1251 tables were generated from
 Java's and Python's, which agree on every byte.
 
-For long Cyrillic text this encoder uses more codewords than zint: zint
-locks into code set D (or C or E) for a run of characters from it, one
-codeword each, where this encoder shifts before each one, two codewords
-each. "Привет – «мир» €" takes 25 codewords from zint and 36 here; both
-read the same.
+zint draws "Привет – «мир» €" in Windows-1251 the same as `encodeText`,
+locking into set D for the lower-case letters.
 
 ZXing 3.5.3 ignores MaxiCode ECIs: it reads the ECI codeword and the
 number after it as characters. zxing-cpp 3.2.2 reads them, and decoded 16
@@ -499,7 +507,10 @@ modes 2 to 5 and one with numeric compaction, that ZXing decoded; one
 with UTF-8 and ECI 26, one with Windows-1252 and ECI 23, one with
 Windows-1250 and ECI 21, one with Windows-1251 and ECI 22, one in a
 structured append sequence and one in
-mode 6, that zxing-cpp decoded; and two that zint draws identically. It checks which character set and ECI `encodeText` picks and the bytes
+mode 6, that zxing-cpp decoded; and three that zint draws identically. It checks the codewords for
+locks into sets C to E (and when a shift each is as short), shifts from
+a locked set, the latch to set A before padding, and 2SHIFTA and
+3SHIFTA; it checks which character set and ECI `encodeText` picks and the bytes
 it writes, for every Windows-1250 and Windows-1251 character, the ECI designator codewords at each size
 boundary, the structured append marker in each mode and its place before
 an ECI, and that `encodeSequence` splits text into the fewest symbols,
