@@ -58,10 +58,11 @@ ratios 1, 2, 2.625 and 3 and 240 logical pixels: Aztec codes of 1 to
 1,500 bytes, compact and full, at 23% and 33% error correction, and Data
 Matrix symbols of 1 to 600 bytes, all decoded back to their data. The one
 exception was a 120×120 Data Matrix at ratio 1, where 240 pixels leave a
-single pixel per module. Drawn half a device pixel off the pixel grid
-(by an ancestor's padding), every module edge turned grey and ZXing no
-longer found Aztec codes of 67 modules or more: keep the widget on whole
-device pixels.
+single pixel per module. Before the widget snapped to its position on the
+screen, padding that put it half a device pixel off the pixel grid turned
+every module edge grey, and ZXing no longer found Aztec codes of 67
+modules or more; snapped, the same symbols have no grey pixels and all
+decode.
 
 The widgets take a quiet zone (by default the grid's own), a dark colour
 and a light colour; with `lightColor: null` the background is transparent.
@@ -79,8 +80,14 @@ colour. At 240 logical pixels, a version 21 symbol scaled to fit exactly
 would leave 11–33% of its pixels grey (device pixel ratio 3 to 1), and a
 version 40 symbol 20–58%; snapped, none are. Pass `snapToPixels: false` to
 fill the widget exactly instead, which also happens when there is less than
-one device pixel per module. Snapping assumes the widget starts on a whole
-device pixel, as it does unless an ancestor places it at a fraction of one.
+one device pixel per module. Wherever an ancestor places the widget, for
+example centred in a box of odd size or behind padding of 20 logical pixels
+at a device pixel ratio of 2.625 (52.5 device pixels), the symbol is moved
+by up to half a device pixel when it is painted, so that it starts on a
+whole device pixel of the screen. That needs the widget to be only moved,
+not scaled or rotated, by its ancestors. A symbol in a layer that the
+compositor moves without painting it again, as scrolling moves a list item
+with its own repaint boundary, keeps the position it was painted for.
 
 To use your own `VectorGraphic`, pass it a `BarcodeBytesLoader` (it then
 fills the size you give it exactly, with no pixel snapping):
@@ -219,7 +226,9 @@ their finder edges; and for holes and modules that touch only at a corner.
 checks every module's pixels; that at fractional sizes and device pixel
 ratios every pixel is exactly dark or light, with each module a whole
 number of device pixels and the symbol centred, for QR, Aztec and
-rectangular grids given a width, a height or both; and that, unsnapped,
+rectangular grids given a width, a height or both, and on whole device
+pixels of the screen when the widget is placed at a fraction of one (but
+not when it is scaled); and that, unsnapped,
 there are no seams at a fractional scale.
 
 No Dart package decodes Aztec codes or Data Matrix symbols, so the tests
