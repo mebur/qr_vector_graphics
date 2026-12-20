@@ -46,8 +46,15 @@ final class MaxiCode {
   /// compaction), so mode 4 holds 138 digits. For modes 2 and 3, see
   /// [MaxiCode.structuredCarrier].
   ///
+  /// Decoders read the bytes as ISO 8859-1 unless an [eci] (Extended
+  /// Channel Interpretation, 0 to 999999) says otherwise: with `eci: 26`,
+  /// for example, they read them as UTF-8, so
+  /// `MaxiCode.encode(utf8.encode('Malmö–Köpenhamn'), eci: 26)` carries text
+  /// beyond Latin-1. The designator goes first and takes two to five
+  /// codewords.
+  ///
   /// Throws an [ArgumentError] if [data] does not fit.
-  factory MaxiCode.encode(List<int> data, {int mode = 4}) {
+  factory MaxiCode.encode(List<int> data, {int mode = 4, int? eci}) {
     if (mode != 4 && mode != 5) {
       throw ArgumentError.value(
         mode,
@@ -55,7 +62,7 @@ final class MaxiCode {
         'Modes 4 and 5; for 2 and 3, use MaxiCode.structuredCarrier',
       );
     }
-    final message = _padded(data, mode == 4 ? 93 : 77, 'mode $mode');
+    final message = _padded(data, mode == 4 ? 93 : 77, 'mode $mode', eci);
     return _symbol(mode, [mode, ...message.take(9)], message.sublist(9));
   }
 
@@ -76,6 +83,9 @@ final class MaxiCode {
   /// `[)>`, RS, `01`, GS and a two-digit year, as UPS's do, they go after
   /// the year instead.
   ///
+  /// An [eci] applies to [message], as in [MaxiCode.encode], and goes at
+  /// its start.
+  ///
   /// Throws an [ArgumentError] if [message] does not fit or the other
   /// values are out of range.
   factory MaxiCode.structuredCarrier({
@@ -83,6 +93,7 @@ final class MaxiCode {
     required int countryCode,
     required int serviceClass,
     List<int> message = const [],
+    int? eci,
   }) {
     RangeError.checkValueInInterval(countryCode, 0, 999, 'countryCode');
     RangeError.checkValueInInterval(serviceClass, 0, 999, 'serviceClass');
@@ -132,7 +143,7 @@ final class MaxiCode {
     return _symbol(
       mode,
       primary,
-      _padded(message, 84, 'the secondary message'),
+      _padded(message, 84, 'the secondary message', eci),
     );
   }
 
@@ -167,8 +178,16 @@ final class MaxiCode {
   }
 
   /// [data] as codewords, padded to [capacity].
-  static List<int> _padded(List<int> data, int capacity, String what) {
-    final message = _encodeText(data);
+  static List<int> _padded(
+    List<int> data,
+    int capacity,
+    String what,
+    int? eci,
+  ) {
+    final message = [
+      if (eci != null) ..._eciDesignator(eci),
+      ..._encodeText(data),
+    ];
     if (message.length > capacity) {
       throw ArgumentError.value(
         data.length,
@@ -243,6 +262,26 @@ const List<int> _serviceClass = [55, 56, 57, 58, 59, 60, 49, 50, 51, 52];
 const int _setA = 0, _setB = 1, _numericShift = 31;
 
 bool _isDigit(int byte) => byte >= 0x30 && byte <= 0x39;
+
+/// The ECI codeword (27 in every code set) and the number after it in one
+/// to four codewords: 0xxxxx up to 31, 10xxxx xxxxxx up to 1023, 110xxx
+/// and two more up to 32767, 111xxx and three more up to 999999.
+List<int> _eciDesignator(int eci) {
+  RangeError.checkValueInInterval(eci, 0, 999999, 'eci');
+  final (lead, more) = eci < 32
+      ? (0, 0)
+      : eci < 1024
+      ? (0x20, 1)
+      : eci < 32768
+      ? (0x30, 2)
+      : (0x38, 3);
+  return [
+    27,
+    lead | eci >> (6 * more),
+    for (var i = more - 1; i >= 0; i--) eci >> (6 * i) & 63,
+  ];
+}
+
 const int _pad = 33, _shiftBFromA = 59, _latchBFromA = 63;
 const int _shiftAFromB = 59, _latchAFromB = 63;
 
