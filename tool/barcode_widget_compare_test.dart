@@ -1,9 +1,10 @@
 // Compares BarcodeVectorGraphic with barcode_widget's BarcodeWidget for
-// Aztec codes of ticket sizes, shown at 240 logical pixels: how many
-// pixels are neither dark nor light, how wide the modules come out, and
-// how long a new symbol and a repaint take.
+// Aztec codes and Data Matrix symbols of ticket sizes, shown at 240
+// logical pixels: how many pixels are neither dark nor light, how long a
+// new symbol and a repaint take, and (for Aztec) how wide the bullseye's
+// modules come out.
 //
-//   flutter test tool/aztec_compare_test.dart
+//   flutter test tool/barcode_widget_compare_test.dart
 //
 // With QVG_IMAGES set to a folder, it also writes each image as a PGM and
 // the data as a .bin file, for checking with a decoder such as ZXing.
@@ -90,32 +91,94 @@ double _median(List<int> micros) {
   return micros[micros.length ~/ 2] / 1000;
 }
 
+/// One symbol to compare: its name, its data, and how each widget shows it.
+typedef _Case = ({
+  String name,
+  List<int> data,
+  ModuleGrid Function() grid,
+  Widget Function() barcodeWidget,
+});
+
 void main() {
-  testWidgets('BarcodeVectorGraphic vs BarcodeWidget, Aztec', (tester) async {
+  testWidgets('BarcodeVectorGraphic vs BarcodeWidget', (tester) async {
     final images = Platform.environment['QVG_IMAGES'];
     addTearDown(tester.view.reset);
     final random = Random(11);
+    Uint8List binary(int n) =>
+        Uint8List.fromList([for (var i = 0; i < n; i++) random.nextInt(256)]);
+    // Printable ASCII, which BarcodeWidget's String constructor encodes
+    // through DataMatrixEncoder.
+    String ascii(int n) => String.fromCharCodes([
+      for (var i = 0; i < n; i++) 32 + random.nextInt(95),
+    ]);
+
     for (final dpr in [2.625, 3.0]) {
       tester.view
         ..devicePixelRatio = dpr
         ..physicalSize = Size(1000 * dpr, 1000 * dpr);
-      for (final n in [300, 900]) {
-        final data = Uint8List.fromList([
-          for (var i = 0; i < n; i++) random.nextInt(256),
-        ]);
-        print('$n bytes, pixel ratio $dpr, 240 logical px:');
+      final cases = <_Case>[
+        for (final n in [300, 900])
+          () {
+            final data = binary(n);
+            return (
+              name: 'Aztec, $n bytes',
+              data: data,
+              grid: () => ModuleGrid.aztec(data),
+              barcodeWidget: () => BarcodeWidget.fromBytes(
+                data: data,
+                barcode: Barcode.aztec(),
+                width: 240,
+                height: 240,
+                drawText: false,
+                backgroundColor: const Color(0xFFFFFFFF),
+              ),
+            );
+          }(),
+        for (final n in [300, 900])
+          () {
+            final text = ascii(n);
+            return (
+              name: 'Data Matrix, $n ASCII characters',
+              data: text.codeUnits,
+              grid: () => ModuleGrid.dataMatrix(text.codeUnits),
+              barcodeWidget: () => BarcodeWidget(
+                data: text,
+                barcode: Barcode.dataMatrix(),
+                width: 240,
+                height: 240,
+                drawText: false,
+                backgroundColor: const Color(0xFFFFFFFF),
+              ),
+            );
+          }(),
+        // BarcodeWidget.fromBytes hands the bytes to the Data Matrix encoder
+        // as codewords, without encoding them first.
+        () {
+          final text = ascii(300);
+          return (
+            name: 'Data Matrix, 300 ASCII characters as bytes',
+            data: text.codeUnits,
+            grid: () => ModuleGrid.dataMatrix(text.codeUnits),
+            barcodeWidget: () => BarcodeWidget.fromBytes(
+              data: Uint8List.fromList(text.codeUnits),
+              barcode: Barcode.dataMatrix(),
+              width: 240,
+              height: 240,
+              drawText: false,
+              backgroundColor: const Color(0xFFFFFFFF),
+            ),
+          );
+        }(),
+      ];
+      for (final c in cases) {
+        print('${c.name}, pixel ratio $dpr, 240 logical px:');
         final widgets = <String, Widget Function(ModuleGrid?)>{
           'BarcodeVectorGraphic': (grid) =>
-              BarcodeVectorGraphic(grid ?? ModuleGrid.aztec(data), width: 240),
-          'BarcodeWidget': (_) => BarcodeWidget.fromBytes(
-            data: data,
-            barcode: Barcode.aztec(),
-            width: 240,
-            height: 240,
-            drawText: false,
-            backgroundColor: const Color(0xFFFFFFFF),
-          ),
+              BarcodeVectorGraphic(grid ?? c.grid(), width: 240),
+          'BarcodeWidget': (_) => c.barcodeWidget(),
         };
+        final aztec = c.name.startsWith('Aztec');
+        final file = c.name.replaceAll(RegExp('[^A-Za-z0-9]+'), '_');
         for (final MapEntry(key: name, value: make) in widgets.entries) {
           await tester.pumpWidget(_frame(make(null)));
           await tester.runAsync(
@@ -124,17 +187,19 @@ void main() {
           await tester.pump();
           final (grey, w, h) = await _grey(tester, dpr);
           final greyPixels = grey.where((v) => v > 2 && v < 253).length;
-          final runs = _bullseyeRuns(grey, w, h).toSet().toList()..sort();
+          final runs = aztec
+              ? (_bullseyeRuns(grey, w, h).toSet().toList()..sort())
+              : null;
           if (images != null) {
-            final file = '$images/${name}_${n}_dpr$dpr';
+            final path = '$images/${name}_${file}_dpr$dpr';
             File(
-              '$file.pgm',
+              '$path.pgm',
             ).writeAsBytesSync([...'P5\n$w $h\n255\n'.codeUnits, ...grey]);
-            File('$file.bin').writeAsBytesSync(data);
+            File('$path.bin').writeAsBytesSync(c.data);
           }
 
-          // A new symbol, everything on the UI thread: encode the Aztec
-          // code and draw it. Median of 9.
+          // A new symbol, everything on the UI thread: encode and draw it.
+          // Median of 9.
           final fresh = <int>[];
           for (var i = 0; i < 9; i++) {
             await tester.pumpWidget(_frame(const SizedBox()));
@@ -147,7 +212,7 @@ void main() {
           final prebuilt = <int>[];
           if (name == 'BarcodeVectorGraphic') {
             for (var i = 0; i < 9; i++) {
-              final grid = ModuleGrid.aztec(data);
+              final grid = c.grid();
               await tester.pumpWidget(_frame(const SizedBox()));
               final sw = Stopwatch()..start();
               await tester.pumpWidget(_frame(make(grid)));
@@ -155,7 +220,7 @@ void main() {
             }
           }
           // Repaint: the box behind changes colour every frame.
-          final child = make(ModuleGrid.aztec(data));
+          final child = make(c.grid());
           await tester.pumpWidget(_frame(child));
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 20)),
@@ -169,7 +234,7 @@ void main() {
           }
           print(
             '  ${name.padRight(21)} grey pixels $greyPixels, '
-            'bullseye module widths $runs px, '
+            '${runs == null ? '' : 'bullseye module widths $runs px, '}'
             'new symbol ${_median(fresh).toStringAsFixed(1)} ms'
             '${prebuilt.isEmpty ? '' : ' (grid built elsewhere: ${_median(prebuilt).toStringAsFixed(1)} ms)'}, '
             'repaint ${_median(repaint).toStringAsFixed(2)} ms',
