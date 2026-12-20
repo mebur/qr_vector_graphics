@@ -42,8 +42,9 @@ final class MaxiCode {
   ///
   /// Text takes a codeword per character for upper-case letters, digits
   /// and most punctuation, and lower-case letters after a latch; other
-  /// bytes take two. Numeric compaction is not supported. For modes 2 and
-  /// 3, see [MaxiCode.structuredCarrier].
+  /// bytes take two. Each run of nine digits takes six codewords (numeric
+  /// compaction), so mode 4 holds 138 digits. For modes 2 and 3, see
+  /// [MaxiCode.structuredCarrier].
   ///
   /// Throws an [ArgumentError] if [data] does not fit.
   factory MaxiCode.encode(List<int> data, {int mode = 4}) {
@@ -239,7 +240,9 @@ const List<List<int>> _postcode3 = [
 const List<int> _country = [53, 54, 43, 44, 45, 46, 47, 48, 37, 38];
 const List<int> _serviceClass = [55, 56, 57, 58, 59, 60, 49, 50, 51, 52];
 
-const int _setA = 0, _setB = 1;
+const int _setA = 0, _setB = 1, _numericShift = 31;
+
+bool _isDigit(int byte) => byte >= 0x30 && byte <= 0x39;
 const int _pad = 33, _shiftBFromA = 59, _latchBFromA = 63;
 const int _shiftAFromB = 59, _latchAFromB = 63;
 
@@ -269,7 +272,7 @@ int? _in(int set, int byte) {
 
 /// Encodes [data] as codewords of sets A and B, shifting to C, D or E for
 /// one character at a time, and to the other of A and B for a single
-/// character.
+/// character; each run of nine digits takes six codewords instead of nine.
 List<int> _encodeText(List<int> data) {
   for (final byte in data) {
     if (byte < 0 || byte > 255) {
@@ -279,6 +282,17 @@ List<int> _encodeText(List<int> data) {
   final out = <int>[];
   var set = _setA;
   for (var i = 0; i < data.length; i++) {
+    // Nine digits in a row: NS and five codewords holding them as a
+    // 30-bit number, in any set.
+    if (i + 9 <= data.length && data.sublist(i, i + 9).every(_isDigit)) {
+      final value = int.parse(String.fromCharCodes(data.sublist(i, i + 9)));
+      out.add(_numericShift);
+      for (var shift = 24; shift >= 0; shift -= 6) {
+        out.add((value >> shift) & 63);
+      }
+      i += 8;
+      continue;
+    }
     final byte = data[i];
     final here = _in(set, byte);
     if (here != null) {
