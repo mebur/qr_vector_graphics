@@ -145,7 +145,13 @@ MaxiCodeVectorGraphic(MaxiCode.encode(utf8.encode('UL 2026-12-20 #42')), width: 
 codewords: 93 upper-case letters and common punctuation, 138 digits,
 about 46 other bytes) or `mode: 5` (enhanced error correction, up to 77
 codewords, 113 digits). Each run of nine digits takes six codewords
-(numeric compaction).
+(numeric compaction). Decoders read the bytes as ISO 8859-1 unless an
+ECI (Extended Channel Interpretation) says otherwise: `eci: 26` marks them
+as UTF-8, and `structuredCarrier` takes one for its message:
+
+```dart
+MaxiCode.encode(utf8.encode('Malmö–Köpenhamn'), eci: 26)
+```
 `MaxiCode.structuredCarrier` writes modes 2 and 3, the structured carrier
 messages parcel carriers use: a postcode, an ISO 3166 country code and a
 service class in the primary message, and up to 84 codewords in the
@@ -191,6 +197,18 @@ numeric compaction, from nine zeros to 138 digits, after lower case and
 shifted bytes, and in a structured carrier message; and 24 drawn by the widget, 120 and 240 logical
 pixels wide at device pixel ratios 1, 2, 2.625 and 3, placed at a
 fractional offset. No real scanner was tried.
+
+ZXing 3.5.3 ignores MaxiCode ECIs: it reads the ECI codeword and the
+number after it as characters. zxing-cpp 3.2.2 reads them, and decoded 16
+symbols with ECIs back to their text: UTF-8 (with an emoji) in modes 4 and
+5, ISO 8859-1, ISO 8859-5 (Cyrillic) and Shift_JIS, digits compacted
+after a designator, ECI 899 (binary) and a structured carrier message.
+For ECIs it has no character set for (1023, 1024, 32767, 32768, 999999),
+it returned the right bytes, so it read the designator's length right,
+but it does not report the number, so the 3- and 4-codeword numbers are
+checked only against the standard's bit layout. zxing-cpp also read every
+symbol above that ZXing did, apart from those with no data at all, which
+it reports as not found.
 
 ## Why not go through SVG?
 
@@ -404,8 +422,10 @@ their data (the two PDF417 ones have 7 and 8 rows, so their row indicators
 are rewritten). Larger symbols drawn by the widget were decoded once with
 ZXing, outside the test suite (see above).
 
-`test/maxicode_test.dart` pins five MaxiCode symbols, one in each of
-modes 2 to 5 and one with numeric compaction, that ZXing decoded; checks the fixed orientation modules,
+`test/maxicode_test.dart` pins six MaxiCode symbols, one in each of
+modes 2 to 5 and one with numeric compaction, that ZXing decoded, and one
+with UTF-8 and ECI 26 that zxing-cpp decoded; checks the ECI designator
+codewords at each size boundary; checks the fixed orientation modules,
 the capacity of each mode, and which postcodes give mode 2, mode 3 or an
 error; checks, from the decoded drawing, that the winding number is
 1 at the centre and near each corner of every dark hexagon and 0 for

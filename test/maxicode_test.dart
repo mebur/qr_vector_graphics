@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -164,6 +165,12 @@ void main() {
       MaxiCode.encode([0, 1, 127, 128, 200, 255], mode: 5),
       _pinned(_binaryMode5),
     );
+    // UTF-8 with ECI 26, decoded by zxing-cpp 3.2.2 (ZXing 3.5.3 ignores
+    // MaxiCode ECI).
+    expect(
+      MaxiCode.encode(utf8.encode('Malmö–Köpenhamn 🚆 ¥€'), eci: 26),
+      _pinned(_utf8Eci),
+    );
     // Two runs of nine digits, each in six codewords.
     expect(
       MaxiCode.encode('Order 123456789012 for abc 987654321xyz'.codeUnits),
@@ -284,6 +291,68 @@ void main() {
     MaxiCode.encode(List.filled(92, 97));
     MaxiCode.encode(List.filled(46, 200));
     expect(() => MaxiCode.encode(List.filled(47, 200)), throwsArgumentError);
+  });
+
+  test('ECI designators', () {
+    List<int> codewords(MaxiCode symbol) {
+      final codewords = List.filled(144, 0);
+      for (var i = 0; i < 990; i++) {
+        final bit = maxiCodeBitNumbers[i];
+        if (bit >= 0 && symbol.modules[i] != 0) {
+          codewords[bit ~/ 6] |= 1 << (5 - bit % 6);
+        }
+      }
+      return codewords;
+    }
+
+    // ECI is codeword 27, then the number: 0xxxxx, 10xxxx xxxxxx,
+    // 110xxx xxxxxx xxxxxx, 111xxx xxxxxx xxxxxx xxxxxx. 'A' is 1.
+    for (final (eci, designator) in [
+      (0, [0]),
+      (26, [26]),
+      (31, [31]),
+      (32, [0x20, 32]),
+      (1023, [0x2F, 63]),
+      (1024, [0x30, 16, 0]),
+      (32767, [0x37, 63, 63]),
+      (32768, [0x38, 8, 0, 0]),
+      (999999, [0x3B, 52, 8, 63]),
+    ]) {
+      expect(
+        codewords(
+          MaxiCode.encode([65], eci: eci),
+        ).sublist(1, 4 + designator.length),
+        [27, ...designator, 1, 33],
+        reason: 'ECI $eci',
+      );
+    }
+    // In mode 5 and after the primary message of mode 2.
+    expect(codewords(MaxiCode.encode([65], mode: 5, eci: 26)).sublist(0, 4), [
+      5,
+      27,
+      26,
+      1,
+    ]);
+    expect(
+      codewords(
+        MaxiCode.structuredCarrier(
+          postcode: '1',
+          countryCode: 1,
+          serviceClass: 1,
+          message: [65],
+          eci: 1024,
+        ),
+      ).sublist(20, 26),
+      [27, 0x30, 16, 0, 1, 33],
+    );
+    // The designator counts towards the capacity.
+    MaxiCode.encode(List.filled(91, 65), eci: 26);
+    expect(
+      () => MaxiCode.encode(List.filled(92, 65), eci: 26),
+      throwsArgumentError,
+    );
+    expect(() => MaxiCode.encode([65], eci: -1), throwsRangeError);
+    expect(() => MaxiCode.encode([65], eci: 1000000), throwsRangeError);
   });
 
   test('every byte', () {
@@ -608,4 +677,40 @@ const _numeric = [
   '#.#.##.#......#......##....#..',
   '##..#..##..#..#..###..#.#..#..',
   '.####.##..#...#.#.#.#...###.##',
+];
+
+const _utf8Eci = [
+  '##.###..##########..##..##.###',
+  '######..##..##.#.#.###..####..',
+  '.####..#....#...####..##.###.#',
+  '####.####.##.#............#...',
+  '#.###.##..########...####....#',
+  '#..#...#..#.##.##.#....##.....',
+  '####.###..##.###..######.#.###',
+  '###.####..##.###..##..###...#.',
+  '...###...#.##.#..#...#...##.#.',
+  '.#.#.#.#..###.....#.#..#.#.##.',
+  '.........#.#.####..#.#........',
+  '#.#.#.#.##........#...#.#.#...',
+  '.#.#.#....#.......#..#.#.#.##.',
+  '......##...........###........',
+  '#.#.#...##.........##.#.#.#.#.',
+  '.#.#.###...............#.#.#..',
+  '......#.#...........#........#',
+  '#.#.#.##............#.#.#.#...',
+  '.#.#.##.#..........#.#.#.#.#.#',
+  '......#...........##..........',
+  '#.#.#..#...........##.#.#.#.#.',
+  '.#.#.#.#.#.......#.###.#.#.#..',
+  '..........#.#.#.##.###........',
+  '#.#.#.#.#.#..###.#.####.#.#.#.',
+  '.#.#.#.#.#.#.#.#.#.#.#..###...',
+  '.........................##...',
+  '#.#.#.#.#.#.#.#.#.#...#..####.',
+  '.######.#.##...##.#.#.#.#.##..',
+  '.#.#..#.#.#.#.####.###..######',
+  '###...##..#..#..#####.#..###..',
+  '....##..##.#....###.##..#.##..',
+  '######.#.#.####.##..###..#.##.',
+  '#.###.##...#...#.#....###..#.#',
 ];

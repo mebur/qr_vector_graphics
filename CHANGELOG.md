@@ -16,7 +16,8 @@
 * `MaxiCode`, a MaxiCode symbol of hexagonal modules, with an encoder
   for modes 4 and 5 (`MaxiCode.encode`) and for the structured carrier
   messages of modes 2 and 3 (`MaxiCode.structuredCarrier`), with numeric
-  compaction of nine-digit runs; `encodeMaxiCode` draws it as
+  compaction of nine-digit runs and an optional ECI (`eci: 26` for
+  UTF-8); `encodeMaxiCode` draws it as
   hexagon outlines and a bullseye, and `MaxiCodeVectorGraphic` and
   `MaxiCodeBytesLoader` show it.
 * `BarcodeVectorGraphic`, a widget for any `ModuleGrid`, `QrVectorGraphic`
