@@ -196,6 +196,9 @@ void main() {
       MaxiCode.encodeText('“Hello” — it’s 9€ … ok™'),
       _pinned(_windows1252),
     );
+    // Windows-1250 with ECI 21: decoded by zxing-cpp, and drawn the same
+    // by zint.
+    expect(MaxiCode.encodeText('Łódź – Kraków €'), _pinned(_windows1250));
     // Two runs of nine digits, each in six codewords.
     expect(
       MaxiCode.encode('Order 123456789012 for abc 987654321xyz'.codeUnits),
@@ -563,10 +566,19 @@ void main() {
         [...latin1.encode('Malmö'), 0x96, ...latin1.encode('Köpenhamn')],
         23,
       ),
-      // Not in Windows-1252: UTF-8.
+      // Not in Windows-1252: Windows-1250.
+      (
+        'Łódź – 5 €',
+        [0xA3, 0xF3, 0x64, 0x9F, 0x20, 0x96, 0x20, 0x35, 0x20, 0x80],
+        21,
+      ),
+      ('Příliš', [0x50, 0xF8, 0xED, 0x6C, 0x69, 0x9A], 21),
+      ('őű ˇ˙', [0xF5, 0xFB, 0x20, 0xA1, 0xFF], 21),
+      // In neither: UTF-8.
       ('Привет', utf8.encode('Привет'), 26),
       ('€ 🚆', utf8.encode('€ 🚆'), 26),
-      ('Ł', utf8.encode('Ł'), 26),
+      ('Ł ñ', utf8.encode('Ł ñ'), 26),
+      ('Ł Œ', utf8.encode('Ł Œ'), 26),
     ]) {
       final (gotBytes, gotEci) = maxiCodeTextBytes(text);
       expect(gotBytes, bytes, reason: text);
@@ -577,6 +589,17 @@ void main() {
         reason: text,
       );
     }
+    // Every Windows-1250 byte, after Ł, which only Windows-1250 holds.
+    var assigned = 0;
+    for (var byte = 0x80; byte < 0x100; byte++) {
+      if ([0x81, 0x83, 0x88, 0x90, 0x98].contains(byte)) continue;
+      final char = String.fromCharCode(_cp1250[byte - 0x80]);
+      final (bytes, eci) = maxiCodeTextBytes('Ł$char');
+      expect(bytes, [0xA3, byte], reason: char);
+      expect(eci, 21, reason: char);
+      assigned++;
+    }
+    expect(assigned, 123);
     final long = '“Göteborg” – Malmö – Köpenhamn … ' * 8;
     final (bytes, eci) = maxiCodeTextBytes(long);
     expect(eci, 23);
@@ -1088,4 +1111,63 @@ const _windows1252 = [
   '#.##.#.###.#....####.###...#..',
   '#.###...#.###.##.#.###..###...',
   '#.#.....#....###.#..#......##.',
+];
+
+/// Windows-1250 at 0x80 to 0xFF, as Python's cp1250 codec decodes it
+/// (0 where unassigned); Java's windows-1250 agrees.
+// dart format off
+const _cp1250 = [
+  0x20AC, 0x0000, 0x201A, 0x0000, 0x201E, 0x2026, 0x2020, 0x2021,
+  0x0000, 0x2030, 0x0160, 0x2039, 0x015A, 0x0164, 0x017D, 0x0179,
+  0x0000, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+  0x0000, 0x2122, 0x0161, 0x203A, 0x015B, 0x0165, 0x017E, 0x017A,
+  0x00A0, 0x02C7, 0x02D8, 0x0141, 0x00A4, 0x0104, 0x00A6, 0x00A7,
+  0x00A8, 0x00A9, 0x015E, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x017B,
+  0x00B0, 0x00B1, 0x02DB, 0x0142, 0x00B4, 0x00B5, 0x00B6, 0x00B7,
+  0x00B8, 0x0105, 0x015F, 0x00BB, 0x013D, 0x02DD, 0x013E, 0x017C,
+  0x0154, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x0139, 0x0106, 0x00C7,
+  0x010C, 0x00C9, 0x0118, 0x00CB, 0x011A, 0x00CD, 0x00CE, 0x010E,
+  0x0110, 0x0143, 0x0147, 0x00D3, 0x00D4, 0x0150, 0x00D6, 0x00D7,
+  0x0158, 0x016E, 0x00DA, 0x0170, 0x00DC, 0x00DD, 0x0162, 0x00DF,
+  0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7,
+  0x010D, 0x00E9, 0x0119, 0x00EB, 0x011B, 0x00ED, 0x00EE, 0x010F,
+  0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7,
+  0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
+];
+// dart format on
+
+const _windows1250 = [
+  '.#.#####.#..###.....###.#..###',
+  '#...##.....###.....###..#.##..',
+  '.....##...####.##.###.########',
+  '.#.#.#.#.#.#.#.#.#.#.#.######.',
+  '..........................##..',
+  '#.#.#.#.#.#.#.#.#.#.#.#.......',
+  '.#.#.#.#.#.#.#.#.#.#.#.#.#.#.#',
+  '............................#.',
+  '#.#.#.#.#.#.#.#.#.#.#.#.#.#..#',
+  '.#.#.#.#.####.#...###..#.#.#..',
+  '........#####...#...#........#',
+  '#.#.#.#..##.......#####.#.#...',
+  '.#.#.##.##........##...#.#.###',
+  '......####........##..........',
+  '#.#.#....#............#.#.#.##',
+  '.#.#.#.##..............#.#.#..',
+  '........#...........#........#',
+  '#.#.#.#.#...........###.#.#...',
+  '.#.#.###...............#.#.###',
+  '......#.#.........##.#........',
+  '#.#.#..#.##.......###.#.#.#.#.',
+  '.#.#.#.##.#......##.##.#.#.##.',
+  '........###.#.#.##..........#.',
+  '#.#.#.#...##.#.#.#.####.#.#...',
+  '.#.#.#.#.#.#.#.#.#.#...#..##.#',
+  '....................##..#####.',
+  '#.#.#.#.#.#.#.#.#.#.##..###..#',
+  '###.#.##...#....#..#..###.....',
+  '..###.#.##.#.##.###..##.#.#...',
+  '####.###.##.#.#.###.###.##.##.',
+  '##.#....#.####.#......#..#.#..',
+  '........###..#.##.#########.#.',
+  '####.#.##.#..##.#....#...##.##',
 ];

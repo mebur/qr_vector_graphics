@@ -88,14 +88,16 @@ final class MaxiCode {
     return _symbol(mode, [mode, ...message.take(9)], message.sublist(9));
   }
 
-  /// Encodes [text] like [MaxiCode.encode], in the most compact character
-  /// set that holds it: ISO 8859-1 (Latin-1) needs no ECI; otherwise
+  /// Encodes [text] like [MaxiCode.encode], one byte per character where
+  /// it can: in ISO 8859-1 (Latin-1), which needs no ECI; otherwise in
   /// Windows-1252 (ECI 23), which adds € – — ‘ ’ “ ” • … ™ Š š Ž ž Œ œ Ÿ
-  /// and a few more in one byte each; otherwise UTF-8 (ECI 26).
+  /// and a few more; otherwise in Windows-1250 (ECI 21), for Central
+  /// European text such as Polish, Czech and Hungarian (Ł ą ę ő ű č ř ů);
+  /// otherwise in UTF-8 (ECI 26).
   ///
-  /// zint prefers Windows-1250 (ECI 21) to Windows-1252 when both hold the
-  /// text, as for "Malmö–Köpenhamn", so the two can differ; both read the
-  /// same.
+  /// zint tries Windows-1250 before Windows-1252, so for text both hold,
+  /// such as "Malmö–Köpenhamn", it writes ECI 21 where this writes ECI 23.
+  /// Both take the same codewords and read the same.
   factory MaxiCode.encodeText(
     String text, {
     int mode = 4,
@@ -531,20 +533,35 @@ List<int> _reedSolomon(List<int> data, int count) {
 
 /// [text] as bytes and the ECI that says how to read them, as
 /// [MaxiCode.encodeText] chooses: ISO 8859-1 and no ECI, Windows-1252 and
-/// ECI 23, or UTF-8 and ECI 26. Useful for the message of
+/// ECI 23, Windows-1250 and ECI 21, or UTF-8 and ECI 26. Useful for the message of
 /// [MaxiCode.structuredCarrier].
 (List<int>, int?) maxiCodeTextBytes(String text) {
   final runes = text.runes.toList();
   if (runes.every((r) => r < 256)) return (runes, null);
-  final windows1252 = <int>[];
-  for (final rune in runes) {
-    final byte = rune >= 0xA0 && rune < 256 || rune < 0x80
-        ? rune
-        : _windows1252[rune];
-    if (byte == null) return (utf8.encode(text), 26);
-    windows1252.add(byte);
+  if (_singleByte(runes, (rune) {
+        return rune >= 0xA0 && rune < 256 || rune < 0x80
+            ? rune
+            : _windows1252[rune];
+      })
+      case final bytes?) {
+    return (bytes, 23);
   }
-  return (windows1252, 23);
+  if (_singleByte(runes, (rune) => rune < 0x80 ? rune : _windows1250[rune])
+      case final bytes?) {
+    return (bytes, 21);
+  }
+  return (utf8.encode(text), 26);
+}
+
+/// [runes] as one byte each, or null if [byte] has none for one of them.
+List<int>? _singleByte(List<int> runes, int? Function(int rune) byte) {
+  final bytes = <int>[];
+  for (final rune in runes) {
+    final b = byte(rune);
+    if (b == null) return null;
+    bytes.add(b);
+  }
+  return bytes;
 }
 
 /// The characters Windows-1252 has in 0x80 to 0x9F, where ISO 8859-1 has
@@ -557,3 +574,33 @@ const Map<int, int> _windows1252 = {
   0x02DC: 0x98, 0x2122: 0x99, 0x0161: 0x9A, 0x203A: 0x9B, 0x0153: 0x9C,
   0x017E: 0x9E, 0x0178: 0x9F,
 };
+
+/// Windows-1250 from character to byte, for 0x80 to 0xFF (below that it is
+/// ASCII).
+final Map<int, int> _windows1250 = {
+  for (var i = 0; i < 128; i++)
+    if (_windows1250High[i] != 0) _windows1250High[i]: 0x80 + i,
+};
+
+/// The characters of Windows-1250 at 0x80 to 0xFF, 0 where a byte is
+/// unassigned, as Java and Python decode them.
+// dart format off
+const List<int> _windows1250High = [
+  0x20AC, 0x0000, 0x201A, 0x0000, 0x201E, 0x2026, 0x2020, 0x2021,
+  0x0000, 0x2030, 0x0160, 0x2039, 0x015A, 0x0164, 0x017D, 0x0179,
+  0x0000, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+  0x0000, 0x2122, 0x0161, 0x203A, 0x015B, 0x0165, 0x017E, 0x017A,
+  0x00A0, 0x02C7, 0x02D8, 0x0141, 0x00A4, 0x0104, 0x00A6, 0x00A7,
+  0x00A8, 0x00A9, 0x015E, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x017B,
+  0x00B0, 0x00B1, 0x02DB, 0x0142, 0x00B4, 0x00B5, 0x00B6, 0x00B7,
+  0x00B8, 0x0105, 0x015F, 0x00BB, 0x013D, 0x02DD, 0x013E, 0x017C,
+  0x0154, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x0139, 0x0106, 0x00C7,
+  0x010C, 0x00C9, 0x0118, 0x00CB, 0x011A, 0x00CD, 0x00CE, 0x010E,
+  0x0110, 0x0143, 0x0147, 0x00D3, 0x00D4, 0x0150, 0x00D6, 0x00D7,
+  0x0158, 0x016E, 0x00DA, 0x0170, 0x00DC, 0x00DD, 0x0162, 0x00DF,
+  0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7,
+  0x010D, 0x00E9, 0x0119, 0x00EB, 0x011B, 0x00ED, 0x00EE, 0x010F,
+  0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7,
+  0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
+];
+// dart format on
