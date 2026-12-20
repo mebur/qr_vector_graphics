@@ -333,11 +333,14 @@ pixels of the screen when the widget is placed at a fraction of one (but
 not when it is scaled); and that, unsnapped,
 there are no seams at a fractional scale.
 
-No Dart package decodes Aztec codes, Data Matrix or PDF417 symbols, so the
-tests check their structure, and pin six small symbols, module by module,
-that ZXing 3.5.3 decoded back to their data (the two PDF417 ones have 7 and
-8 rows, so their row indicators are rewritten). Scanning larger symbols drawn by the
-widget was checked once with ZXing, outside the test suite (see above).
+The tests do not decode Aztec codes, Data Matrix or PDF417 symbols. Pure
+Dart ports of ZXing exist, such as
+[zxing_lib](https://pub.dev/packages/zxing_lib), but this package does not
+depend on one. Instead the tests check the symbols' structure and pin six
+small symbols, module by module, that ZXing 3.5.3 (Java) decoded back to
+their data (the two PDF417 ones have 7 and 8 rows, so their row indicators
+are rewritten). Larger symbols drawn by the widget were decoded once with
+ZXing, outside the test suite (see above).
 
 ```sh
 flutter test
