@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: pub
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # lib/src/module_grid.dart imports two of barcode's source files, so
+      # pubspec.yaml pins it to 2.2.x; a newer minor needs those checked
+      # by hand.
+      - dependency-name: barcode
+        update-types: ['version-update:semver-minor', 'version-update:semver-major']
+    groups:
+      pub:
+        patterns: ['*']
