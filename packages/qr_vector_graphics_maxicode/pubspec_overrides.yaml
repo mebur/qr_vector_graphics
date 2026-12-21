@@ -1,0 +1,6 @@
+# Develop and test the add-on against qr_vector_graphics in this
+# repository. Not part of the published package; the publish workflow
+# deletes it to check the add-on against the released version.
+dependency_overrides:
+  qr_vector_graphics:
+    path: ../qr_vector_graphics

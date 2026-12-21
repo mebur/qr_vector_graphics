@@ -3,7 +3,9 @@ description: >-
   MaxiCode for qr_vector_graphics: encodes MaxiCode symbols, with every ECI
   character set, and draws their hexagons and bullseye with vector_graphics.
 version: 0.1.0
-publish_to: none
+repository: https://github.com/mebur/qr_vector_graphics/tree/main/packages/qr_vector_graphics_maxicode
+issue_tracker: https://github.com/mebur/qr_vector_graphics/issues
+topics: [maxicode, barcode, vector-graphics, flutter, widget]
 
 environment:
   sdk: ^3.8.0
@@ -12,9 +14,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  # From this repository; see ../README.md.
-  qr_vector_graphics:
-    path: ../
+  # In this repository, pubspec_overrides.yaml uses
+  # ../qr_vector_graphics instead, so the
+  # add-on is tested against the package as it is here.
+  qr_vector_graphics: ^0.1.0
   vector_graphics: ^1.1.0
   vector_graphics_codec: ^1.1.0
 

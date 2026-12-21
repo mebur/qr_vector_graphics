@@ -1,0 +1,70 @@
+name: Publish
+
+# Publishes to pub.dev when a version tag is pushed, using GitHub's OIDC
+# token instead of a stored credential (pub.dev "automated publishing"):
+#
+#   v1.2.3            qr_vector_graphics, from packages/qr_vector_graphics
+#   maxicode-v1.2.3   qr_vector_graphics_maxicode, from packages/qr_vector_graphics_maxicode
+#
+# On pub.dev, each package's Admin page must allow publishing from this
+# repository with its tag pattern (v{{version}} and maxicode-v{{version}}),
+# and should require the "pub.dev" environment, which can be set to need
+# an approval. The first version of each package has to be published by
+# hand before that page exists.
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'maxicode-v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: pub.dev
+    permissions:
+      contents: read
+      id-token: write # the token pub.dev checks
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Provisions the OIDC token for pub.dev; its dart is then shadowed by
+      # Flutter's, which publishing needs (both are Flutter packages).
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+      - name: Package directory, tag matches pubspec version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          case "$TAG" in
+            maxicode-v*) dir=packages/qr_vector_graphics_maxicode; version_tag=${TAG#maxicode-v} ;;
+            v*) dir=packages/qr_vector_graphics; version_tag=${TAG#v} ;;
+          esac
+          version=$(sed -n 's/^version: *//p' "$dir/pubspec.yaml")
+          if [ "$version" != "$version_tag" ]; then
+            echo "::error::Tag $TAG does not match $dir/pubspec.yaml version $version"
+            exit 1
+          fi
+          grep -q "^## $version\$" "$dir/CHANGELOG.md" || { echo "::error::No $dir/CHANGELOG.md entry for $version"; exit 1; }
+          echo "PACKAGE_DIR=$dir" >> "$GITHUB_ENV"
+      # The add-on is published against the released qr_vector_graphics,
+      # not the one in this checkout, so test it that way.
+      - name: Drop the add-on's path override
+        if: env.PACKAGE_DIR == 'packages/qr_vector_graphics_maxicode'
+        run: rm packages/qr_vector_graphics_maxicode/pubspec_overrides.yaml
+      - run: flutter pub get
+        working-directory: ${{ env.PACKAGE_DIR }}
+      - run: dart analyze lib test example
+        working-directory: ${{ env.PACKAGE_DIR }}
+      - run: flutter test
+        working-directory: ${{ env.PACKAGE_DIR }}
+      - run: flutter pub publish --dry-run
+        working-directory: ${{ env.PACKAGE_DIR }}
+      - run: flutter pub publish --force
+        working-directory: ${{ env.PACKAGE_DIR }}

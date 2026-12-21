@@ -4,14 +4,17 @@ description: >-
   and other module grids with vector_graphics: encodes the grid straight
   into vector_graphics' binary format, with no SVG in between.
 version: 0.1.0
-publish_to: none
+repository: https://github.com/mebur/qr_vector_graphics/tree/main/packages/qr_vector_graphics
+issue_tracker: https://github.com/mebur/qr_vector_graphics/issues
+topics: [qr-code, barcode, vector-graphics, flutter, widget]
 
 environment:
   sdk: ^3.8.0
   flutter: '>=3.27.0'
 
 dependencies:
-  # Pinned to 2.2.x: lib/src/module_grid.dart imports two of its source files.
+  # Pinned to 2.2.x: lib/src/module_grid.dart imports some of its source
+  # files.
   barcode: '>=2.2.9 <2.3.0'
   flutter:
     sdk: flutter

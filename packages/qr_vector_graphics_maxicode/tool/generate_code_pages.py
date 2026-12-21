@@ -1,7 +1,7 @@
 """Writes lib/src/code_pages.g.dart: the character sets MaxiCode ECIs name,
 from Python's codecs.
 
-Run from maxicode/ (this package's root) with `python3 -I tool/generate_code_pages.py`.
+Run from this package's root with `python3 -I tool/generate_code_pages.py`.
 Each table is a string with one character per byte or byte pair, U+FFFD
 where the character set has none.
 """
