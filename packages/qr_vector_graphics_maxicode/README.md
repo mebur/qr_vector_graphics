@@ -1,6 +1,6 @@
 # qr_vector_graphics_maxicode
 
-MaxiCode for [qr_vector_graphics](../): encodes MaxiCode symbols and draws
+MaxiCode for [qr_vector_graphics](https://pub.dev/packages/qr_vector_graphics): encodes MaxiCode symbols and draws
 their hexagonal modules and bullseye with
 [vector_graphics](https://pub.dev/packages/vector_graphics), straight into
 its binary format. A separate package because its encoder and the
@@ -9,10 +9,7 @@ draw only square-module symbols do not need them.
 
 ```yaml
 dependencies:
-  qr_vector_graphics_maxicode:
-    git:
-      url: https://github.com/mebur/qr_vector_graphics
-      path: maxicode
+  qr_vector_graphics_maxicode: ^0.1.0
 ```
 
 ```dart

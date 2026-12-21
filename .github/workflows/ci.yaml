@@ -23,6 +23,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/qr_vector_graphics
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,13 +41,13 @@ jobs:
       - run: flutter test
 
   maxicode:
-    # The MaxiCode add-on in maxicode/, against this checkout of the
-    # package (a path dependency).
+    # The MaxiCode add-on, against this checkout of qr_vector_graphics
+    # (its pubspec_overrides.yaml).
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
       run:
-        working-directory: maxicode
+        working-directory: packages/qr_vector_graphics_maxicode
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,19 +56,19 @@ jobs:
         with:
           channel: stable
       - run: flutter pub get
-      - run: dart format --output=none --set-exit-if-changed lib test
-      - run: dart analyze lib test
+      - run: dart format --output=none --set-exit-if-changed lib test example
+      - run: dart analyze lib test example
       - run: flutter test
 
   code-pages:
-    # maxicode/lib/src/code_pages.g.dart is generated from Python's codecs;
+    # The add-on's lib/src/code_pages.g.dart is generated from Python's codecs;
     # this fails if it was edited by hand or the generator changed without
     # it.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     defaults:
       run:
-        working-directory: maxicode
+        working-directory: packages/qr_vector_graphics_maxicode
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,11 +89,13 @@ jobs:
           channel: stable
       # The libraries' pubspec.lock files are not committed; resolve them
       # as a user of the packages would.
-      - run: flutter pub get && (cd maxicode && flutter pub get)
+      - run: |
+          (cd packages/qr_vector_graphics && flutter pub get)
+          (cd packages/qr_vector_graphics_maxicode && flutter pub get)
       - uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
         with:
           scan-args: |-
             -L
-            pubspec.lock
+            packages/qr_vector_graphics/pubspec.lock
             -L
-            maxicode/pubspec.lock
+            packages/qr_vector_graphics_maxicode/pubspec.lock
