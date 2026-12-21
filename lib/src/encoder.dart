@@ -4,17 +4,12 @@ import 'dart:typed_data';
 import 'package:qr_gen/qr_encoder.dart';
 import 'package:vector_graphics_codec/vector_graphics_codec.dart';
 
+import 'drawing.dart';
 import 'module_grid.dart';
 
 /// The largest drawing side, in modules, that half-precision floats hold
 /// exactly: every whole number up to 2048 is representable.
 const int _maxSide = 2048;
-
-/// `BlendMode.srcOver.index`, without importing Flutter.
-const int _srcOver = 3;
-
-/// `PathFillType.nonZero.index`.
-const int _nonZero = 0;
 
 /// Encodes [grid] in the binary format of `package:vector_graphics`, with
 /// no SVG in between.
@@ -48,17 +43,8 @@ Uint8List encodeModuleGrid(
     throw RangeError.range(zone, 0, (_maxSide - longer) ~/ 2, 'quietZone');
   }
   final width = grid.width + 2 * zone, height = grid.height + 2 * zone;
-  _checkColor(darkColor, 'darkColor');
-  if (lightColor != null) _checkColor(lightColor, 'lightColor');
-
-  const codec = VectorGraphicsCodec();
-  final buffer = VectorGraphicsBuffer();
-  codec.writeSize(buffer, width.toDouble(), height.toDouble());
-
-  final darkPaint = codec.writeFill(buffer, darkColor, _srcOver);
-  final lightPaint = lightColor == null
-      ? null
-      : codec.writeFill(buffer, lightColor, _srcOver);
+  checkArgbColor(darkColor, 'darkColor');
+  if (lightColor != null) checkArgbColor(lightColor, 'lightColor');
 
   final outlines = moduleOutlines(grid);
   var corners = 0;
@@ -78,25 +64,15 @@ Uint8List encodeModuleGrid(
     }
     types[t++] = ControlPointTypes.close;
   }
-
-  final w = width.toDouble(), h = height.toDouble();
-  final background = lightPaint == null
-      ? null
-      : codec.writePath(
-          buffer,
-          Uint8List.fromList(_rectangleTypes),
-          Float32List.fromList([0, 0, w, 0, w, h, 0, h]),
-          _nonZero,
-          half: true,
-        );
-  final modules = codec.writePath(buffer, types, points, _nonZero, half: true);
-
-  if (background != null) {
-    codec.writeDrawPath(buffer, background, lightPaint!, null);
-  }
-  codec.writeDrawPath(buffer, modules, darkPaint, null);
-  final data = buffer.done();
-  return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  return encodeFilledPath(
+    width: width.toDouble(),
+    height: height.toDouble(),
+    types: types,
+    points: points,
+    darkColor: darkColor,
+    lightColor: lightColor,
+    half: true,
+  );
 }
 
 /// Encodes [qr] like [encodeModuleGrid], with a quiet zone of 4 modules
@@ -112,20 +88,6 @@ Uint8List encodeQrVectorGraphics(
   darkColor: darkColor,
   lightColor: lightColor,
 );
-
-const List<int> _rectangleTypes = [
-  ControlPointTypes.moveTo,
-  ControlPointTypes.lineTo,
-  ControlPointTypes.lineTo,
-  ControlPointTypes.lineTo,
-  ControlPointTypes.close,
-];
-
-void _checkColor(int color, String name) {
-  if (color < 0 || color > 0xFFFFFFFF) {
-    throw ArgumentError.value(color, name, 'Not a 32-bit ARGB colour');
-  }
-}
 
 /// The outlines of the dark areas of [grid], as closed polygons of corner
 /// points in module coordinates without the quiet zone.

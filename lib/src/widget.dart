@@ -1,13 +1,11 @@
-import 'dart:math';
+import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:qr_gen/qr_encoder.dart';
-import 'package:vector_graphics/vector_graphics_compat.dart';
 
 import 'encoder.dart';
 import 'module_grid.dart';
-import 'pixel_snap.dart';
+import 'symbol_widget.dart';
 
 /// A [BytesLoader] for `VectorGraphic` that draws a [ModuleGrid]: a QR
 /// Code, an Aztec code, a Data Matrix.
@@ -16,48 +14,20 @@ import 'pixel_snap.dart';
 /// a millisecond even for the largest symbols. Two loaders for the same
 /// symbol, quiet zone and colours share one cache entry in
 /// `package:vector_graphics`.
-class BarcodeBytesLoader extends BytesLoader {
+class BarcodeBytesLoader extends SymbolBytesLoader {
   BarcodeBytesLoader(
     ModuleGrid grid, {
     int? quietZone,
     Color darkColor = const Color(0xFF000000),
     Color? lightColor = const Color(0xFFFFFFFF),
-  }) : bytes = encodeModuleGrid(
-         grid,
-         quietZone: quietZone,
-         darkColor: darkColor.toARGB32(),
-         lightColor: lightColor?.toARGB32(),
+  }) : super(
+         encodeModuleGrid(
+           grid,
+           quietZone: quietZone,
+           darkColor: darkColor.toARGB32(),
+           lightColor: lightColor?.toARGB32(),
+         ),
        );
-
-  /// The encoded drawing, as [encodeModuleGrid] returns it.
-  final Uint8List bytes;
-
-  late final _key = _BytesKey(bytes);
-
-  @override
-  Future<ByteData> loadBytes(BuildContext? context) =>
-      SynchronousFuture(ByteData.sublistView(bytes));
-
-  @override
-  Object cacheKey(BuildContext? context) => _key;
-}
-
-/// Compares encoded drawings by content, so that equal symbols share a
-/// cache entry.
-@immutable
-class _BytesKey {
-  _BytesKey(this.bytes) : _hash = Object.hashAll(bytes);
-  final Uint8List bytes;
-  final int _hash;
-
-  @override
-  bool operator ==(Object other) =>
-      other is _BytesKey &&
-      other._hash == _hash &&
-      listEquals(other.bytes, bytes);
-
-  @override
-  int get hashCode => _hash;
 }
 
 /// Draws a two-dimensional barcode with `package:vector_graphics`.
@@ -91,18 +61,18 @@ class _BytesKey {
 /// in device pixels: about 2 MB at 240 logical pixels and a device pixel
 /// ratio of 3), which is cheaper to draw again but rarely worth it for a
 /// barcode.
-class BarcodeVectorGraphic extends StatefulWidget {
+class BarcodeVectorGraphic extends SymbolVectorGraphic {
   const BarcodeVectorGraphic(
     this.grid, {
     super.key,
     this.quietZone,
-    this.darkColor = const Color(0xFF000000),
-    this.lightColor = const Color(0xFFFFFFFF),
-    this.width,
-    this.height,
-    this.semanticsLabel,
-    this.strategy = RenderingStrategy.picture,
-    this.snapToPixels = true,
+    super.darkColor,
+    super.lightColor,
+    super.width,
+    super.height,
+    super.semanticsLabel,
+    super.strategy,
+    super.snapToPixels,
   });
 
   /// The symbol, for example from [ModuleGrid.aztec].
@@ -112,24 +82,28 @@ class BarcodeVectorGraphic extends StatefulWidget {
   /// [ModuleGrid.quietZone].
   final int? quietZone;
 
-  final Color darkColor;
-
-  /// The background, or null for a transparent one.
-  final Color? lightColor;
-
-  final double? width;
-  final double? height;
-  final String? semanticsLabel;
-
-  /// Whether to draw a picture each frame (the default) or keep a bitmap.
-  final RenderingStrategy strategy;
-
-  /// Whether to make each module a whole number of device pixels, for
-  /// crisp edges, rather than fill the widget exactly.
-  final bool snapToPixels;
+  int get _zone => quietZone ?? grid.quietZone;
 
   @override
-  State<BarcodeVectorGraphic> createState() => _BarcodeVectorGraphicState();
+  Size get drawingSize => Size(
+    (grid.width + 2 * _zone).toDouble(),
+    (grid.height + 2 * _zone).toDouble(),
+  );
+
+  @override
+  double get moduleOrigin => _zone.toDouble();
+
+  @override
+  Uint8List encode() => encodeModuleGrid(
+    grid,
+    quietZone: quietZone,
+    darkColor: darkColor.toARGB32(),
+    lightColor: lightColor?.toARGB32(),
+  );
+
+  @override
+  bool symbolChanged(BarcodeVectorGraphic old) =>
+      old.grid != grid || old.quietZone != quietZone;
 }
 
 /// Draws a QR Code from `package:qr_gen`: a [BarcodeVectorGraphic] of
@@ -151,77 +125,4 @@ class QrVectorGraphic extends BarcodeVectorGraphic {
     super.strategy,
     super.snapToPixels,
   }) : super(ModuleGrid.qr(qr));
-}
-
-class _BarcodeVectorGraphicState extends State<BarcodeVectorGraphic> {
-  late BarcodeBytesLoader _loader = _load();
-
-  BarcodeBytesLoader _load() => BarcodeBytesLoader(
-    widget.grid,
-    quietZone: widget.quietZone,
-    darkColor: widget.darkColor,
-    lightColor: widget.lightColor,
-  );
-
-  @override
-  void didUpdateWidget(BarcodeVectorGraphic old) {
-    super.didUpdateWidget(old);
-    if (old.grid != widget.grid ||
-        old.quietZone != widget.quietZone ||
-        old.darkColor != widget.darkColor ||
-        old.lightColor != widget.lightColor) {
-      _loader = _load();
-    }
-  }
-
-  Widget _graphic(double? width, double? height) => createCompatVectorGraphic(
-    loader: _loader,
-    width: width,
-    height: height,
-    semanticsLabel: widget.semanticsLabel,
-    strategy: widget.strategy,
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    if (!widget.snapToPixels) return _graphic(widget.width, widget.height);
-
-    final zone = widget.quietZone ?? widget.grid.quietZone;
-    final columns = widget.grid.width + 2 * zone;
-    final rows = widget.grid.height + 2 * zone;
-    final boxWidth =
-        widget.width ??
-        (widget.height == null
-            ? columns.toDouble()
-            : widget.height! * columns / rows);
-    final boxHeight = widget.height ?? boxWidth * rows / columns;
-    final dpr =
-        MediaQuery.maybeDevicePixelRatioOf(context) ??
-        View.of(context).devicePixelRatio;
-    final modulePx = min(
-      boxWidth * dpr / columns,
-      boxHeight * dpr / rows,
-    ).floor();
-    if (modulePx < 1) return _graphic(widget.width, widget.height);
-
-    final symbolWidth = modulePx * columns, symbolHeight = modulePx * rows;
-    final left = ((boxWidth * dpr - symbolWidth) / 2).floor() / dpr;
-    final top = ((boxHeight * dpr - symbolHeight) / 2).floor() / dpr;
-    final light = widget.lightColor;
-    final box = SizedBox(
-      width: boxWidth,
-      height: boxHeight,
-      child: Align(
-        alignment: Alignment.topLeft,
-        child: Padding(
-          padding: EdgeInsets.only(left: left, top: top),
-          child: PixelSnap(
-            devicePixelRatio: dpr,
-            child: _graphic(symbolWidth / dpr, symbolHeight / dpr),
-          ),
-        ),
-      ),
-    );
-    return light == null ? box : ColoredBox(color: light, child: box);
-  }
 }

@@ -14,3 +14,6 @@
   hexagon outlines and a bullseye, and `MaxiCodeVectorGraphic`, which
   snaps the hexagons' vertical sides to device pixels, and
   `MaxiCodeBytesLoader` show it.
+* Built on qr_vector_graphics' `encodeFilledPath` and
+  `SymbolVectorGraphic`: `MaxiCodeVectorGraphic` extends the latter, and
+  `MaxiCodeBytesLoader` extends `SymbolBytesLoader`.

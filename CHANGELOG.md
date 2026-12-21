@@ -13,8 +13,16 @@
   the same for a `QrMatrix`. Each dark area is drawn
   as its outline. Pure Dart, also
   available alone as `package:qr_vector_graphics/qr_vector_graphics_encoder.dart`.
-* `PixelSnap`, the widget that moves a child by up to half a device
-  pixel onto whole pixels, for add-ons such as `qr_vector_graphics_maxicode`.
+* For add-ons such as `qr_vector_graphics_maxicode`, which draw symbols
+  of their own: `encodeFilledPath`, which encodes a background and one
+  filled path (what `encodeModuleGrid` writes once it has the outline),
+  and `checkArgbColor`; `SymbolVectorGraphic`, the widget base that sizes
+  and shows a drawing and snaps its modules to device pixels (a subclass
+  gives the drawing's size in modules, where its modules start and how it
+  is encoded), which `BarcodeVectorGraphic` extends;
+  `SymbolBytesLoader`, which `BarcodeBytesLoader` extends; and
+  `PixelSnap`, which moves a child by up to half a device pixel onto whole
+  pixels.
 * `BarcodeVectorGraphic`, a widget for any `ModuleGrid`, `QrVectorGraphic`
   for a `QrMatrix`, and `BarcodeBytesLoader`, a `BytesLoader` for
   `VectorGraphic`. The widget draws a picture each frame by default and

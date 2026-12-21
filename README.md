@@ -138,6 +138,12 @@ set tables for every ECI, is a separate package in this repository,
 [`maxicode/`](maxicode/) (`qr_vector_graphics_maxicode`), so that apps
 drawing only square-module symbols do not carry it.
 
+An add-on like it draws its own symbol with what this package exports:
+it builds the outline as a path, encodes it with `encodeFilledPath`, and
+extends `SymbolVectorGraphic` with the drawing's size in modules, where
+the modules start and how to encode it; the widget base does the sizing,
+the pixel snapping and the caching, as for `BarcodeVectorGraphic`.
+
 ## Why not go through SVG?
 
 qr_gen can write an SVG, and `vector_graphics_compiler` can compile any SVG

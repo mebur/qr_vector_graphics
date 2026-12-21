@@ -4,5 +4,6 @@
 /// runs in isolates, on servers and in build tools.
 library;
 
+export 'src/drawing.dart' show checkArgbColor, encodeFilledPath;
 export 'src/encoder.dart' show encodeModuleGrid, encodeQrVectorGraphics;
 export 'src/module_grid.dart';

@@ -1,6 +1,8 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:qr_vector_graphics/qr_vector_graphics_encoder.dart'
+    show checkArgbColor, encodeFilledPath;
 import 'package:vector_graphics_codec/vector_graphics_codec.dart';
 
 import 'maxicode.dart';
@@ -36,23 +38,9 @@ Uint8List encodeMaxiCode(
   if (!(quietZone >= 0 && quietZone <= 100)) {
     throw RangeError.range(quietZone, 0, 100, 'quietZone');
   }
-  for (final (color, name) in [
-    (darkColor, 'darkColor'),
-    (lightColor, 'lightColor'),
-  ]) {
-    if (color != null && (color < 0 || color > 0xFFFFFFFF)) {
-      throw ArgumentError.value(color, name, 'Not a 32-bit ARGB colour');
-    }
-  }
+  checkArgbColor(darkColor, 'darkColor');
+  if (lightColor != null) checkArgbColor(lightColor, 'lightColor');
   final width = 30 + 2 * quietZone, height = maxiCodeHeight + 2 * quietZone;
-
-  const codec = VectorGraphicsCodec();
-  final buffer = VectorGraphicsBuffer();
-  codec.writeSize(buffer, width, height);
-  final darkPaint = codec.writeFill(buffer, darkColor, 3);
-  final lightPaint = lightColor == null
-      ? null
-      : codec.writeFill(buffer, lightColor, 3);
 
   final types = <int>[];
   final points = <double>[];
@@ -78,26 +66,14 @@ Uint8List encodeMaxiCode(
     _circle(types, points, cx, cy, inner, clockwise: false);
   }
 
-  final background = lightPaint == null
-      ? null
-      : codec.writePath(
-          buffer,
-          Uint8List.fromList(const [0, 1, 1, 1, 3]),
-          Float32List.fromList([0, 0, width, 0, width, height, 0, height]),
-          0,
-        );
-  final dark = codec.writePath(
-    buffer,
-    Uint8List.fromList(types),
-    Float32List.fromList(points),
-    0,
+  return encodeFilledPath(
+    width: width,
+    height: height,
+    types: Uint8List.fromList(types),
+    points: Float32List.fromList(points),
+    darkColor: darkColor,
+    lightColor: lightColor,
   );
-  if (background != null) {
-    codec.writeDrawPath(buffer, background, lightPaint!, null);
-  }
-  codec.writeDrawPath(buffer, dark, darkPaint, null);
-  final data = buffer.done();
-  return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
 }
 
 /// A circle of four cubic Béziers, clockwise on screen (y down) or not.

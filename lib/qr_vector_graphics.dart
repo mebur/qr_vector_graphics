@@ -5,10 +5,12 @@ library;
 
 export 'package:qr_gen/qr_encoder.dart';
 
+export 'src/drawing.dart' show checkArgbColor, encodeFilledPath;
 export 'src/encoder.dart' show encodeModuleGrid, encodeQrVectorGraphics;
 export 'src/module_grid.dart';
 export 'package:vector_graphics/vector_graphics_compat.dart'
     show RenderingStrategy;
 
 export 'src/pixel_snap.dart' show PixelSnap;
+export 'src/symbol_widget.dart';
 export 'src/widget.dart';
