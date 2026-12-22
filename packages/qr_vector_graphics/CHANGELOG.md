@@ -1,3 +1,8 @@
+## 0.1.1
+
+* A shorter package description (under 180 characters), as pub.dev
+  asks.
+
 ## 0.1.0
 
 * `ModuleGrid`: a grid of square modules, from a qr_gen `QrMatrix`
